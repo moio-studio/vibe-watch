@@ -1,0 +1,2 @@
+"NSAccessibilityUsageDescription" = "Vibe Watch checks keyboard focus and sends shortcuts when you press a watch button.";
+"NSBluetoothAlwaysUsageDescription" = "Vibe Watch connects to your ESP32-C6 watch over Bluetooth Low Energy to receive button presses and sync shortcut labels to the screen.";

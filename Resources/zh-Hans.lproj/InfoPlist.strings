@@ -1,0 +1,2 @@
+"NSAccessibilityUsageDescription" = "按下手表按键时，Vibe Watch 会检查键盘焦点并发送快捷键。";
+"NSBluetoothAlwaysUsageDescription" = "Vibe Watch 通过低功耗蓝牙连接 ESP32-C6 手表，接收按键事件并将快捷键标签同步到屏幕。";

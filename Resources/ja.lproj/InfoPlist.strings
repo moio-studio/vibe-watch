@@ -1,0 +1,2 @@
+"NSAccessibilityUsageDescription" = "Vibe Watch は、ウォッチのボタンが押されたときにフォーカスを確認してショートカットを送信します。";
+"NSBluetoothAlwaysUsageDescription" = "Vibe Watch は Bluetooth Low Energy で ESP32-C6 ウォッチに接続し、ボタン入力の受信と画面へのラベル同期を行います。";

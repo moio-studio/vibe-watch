@@ -1,0 +1,5 @@
+.build/
+release/
+preview-*.png
+.DS_Store
+*.log
