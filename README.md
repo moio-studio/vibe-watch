@@ -16,6 +16,9 @@ Vibe Watch turns a **Waveshare ESP32-C6-Touch-AMOLED-1.8** into a wireless Bluet
   - **Button 2 · Tap (`PWR`, AXP2101)** — default `Return`
   - **Button 2 · Double (`PWR ×2`)** — default `⌘Z`
 - **Live BLE screen sync:** Advertises as `Vibe Watch` over a custom GATT service. Whenever shortcuts change or a gesture fires, the Mac app writes ASCII-safe shortcut legends and confirmation flashes (`ok` / `skip`) back to the watch AMOLED screen.
+- **Color-coded BLE status on AMOLED:** Instantly shows link state via the header dot, pill badge, and accent line — **Blue (`ADV`)** while advertising as `Vibe Watch`, **Green (`LINK`)** when connected to your Mac, and **Amber (`RETRY`)** while disconnected and auto re-advertising.
+- **Dual-button BLE reset (hold 3s):** Hold both physical buttons (`BOOT` + `PWR`) together for 3 seconds to see the live progress bar (`Hold 3s: Reset BLE`), force-disconnect any active client, clear BLE bonding/security state, and immediately restart advertising (`BLE Reset -> Advertising`) — no USB cable required. Release once the confirmation appears (well before the AXP2101 ~6s hard power-off).
+- **Live 1-line last-event log:** The bottom status bar reports exactly what happened on the last press (e.g. `Sent: BTN1 (fn x2)`, `Mac OK: BTN1`, `Mac skip: BTN1`, or `Not connected`) so you can tell within 1 second whether the watch sent the event or Mac permissions/focus blocked it.
 - **Interactive watch mockup & offline preview:** Run with `--preview` to explore the UI, click buttons on the watch mockup, and test live visual feedback without hardware.
 - **One-click `fn` / `fn ×2` support:** Each row includes quick `fn` and `fn ×2` pills alongside a native key recorder and enable toggle.
 - **Unified Focus & Keyboard safety:** Requires Accessibility permission, skips posting during secure input, skips when Vibe Watch itself is focused, and guards against held modifiers or concurrent user input.

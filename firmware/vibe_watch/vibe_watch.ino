@@ -8,17 +8,23 @@
  *      Service: 7b8f0001-4c2a-4f38-9a6e-566962655761
  *      Notify:  7b8f0002-4c2a-4f38-9a6e-566962655761 (B1:1, B1:2, B2:1, B2:2, BAT:<pct>)
  *      Write:   7b8f0003-4c2a-4f38-9a6e-566962655761 (B1T=, B1D=, B2T=, B2D=, ST=, FL=)
- *  - Cleanly debounced single-tap & double-tap detection for:
- *      Button 1: BOOT (GPIO 9, active LOW)
- *      Button 2: PWR  (AXP2101 PMU short-press IRQ, INTSTS2 bit 3)
- *  - Capacitive touchscreen fallback buttons (tap top card = B1:1, tap bottom card = B2:1)
- *  - Live AMOLED legend updates & instant press/confirm flash feedback
+ *  - Color-coded BLE connection status on AMOLED:
+ *      Blue  = Advertising (waiting for Mac, showing "Vibe Watch")
+ *      Green = Connected (Mac connected)
+ *      Amber = Reconnecting / Disconnected (auto re-advertising after disconnect)
+ *  - Physical dual-button BLE reset: hold BOTH BOOT (GPIO 9) + PWR (AXP2101) for 3 seconds
+ *    to disconnect active client, clear BLE bonds, and immediately restart advertising
+ *  - Live 1-line last-event log on AMOLED ("Sent: BTN1 (fn x2)", "Not connected",
+ *    "Mac OK: BTN1", "Mac skip: BTN1")
+ *  - Cleanly debounced single-tap & double-tap detection for both buttons
+ *  - Capacitive touchscreen fallback buttons (tap top card = B1, tap bottom card = B2)
  */
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <cstring>
 #include <cstdio>
+#include <vector>
 
 #include <Arduino_GFX_Library.h>
 #include <NimBLEDevice.h>
@@ -34,13 +40,24 @@ static constexpr const char *NOTIFY_UUID   = "7b8f0002-4c2a-4f38-9a6e-5669626557
 static constexpr const char *WRITE_UUID    = "7b8f0003-4c2a-4f38-9a6e-566962655761";
 
 // Timing Constants (milliseconds)
-static constexpr uint32_t DEBOUNCE_MS      = 30;
-static constexpr uint32_t DOUBLE_TAP_MS    = 320;
-static constexpr uint32_t MAX_TAP_HOLD_MS  = 700;
-static constexpr uint32_t PMU_POLL_MS      = 25;
-static constexpr uint32_t BATT_POLL_MS     = 15000;
-static constexpr uint32_t FLASH_HOLD_MS    = 360;
+static constexpr uint32_t DEBOUNCE_MS       = 30;
+static constexpr uint32_t DOUBLE_TAP_MS     = 320;
+static constexpr uint32_t MAX_TAP_HOLD_MS   = 700;
+static constexpr uint32_t DUAL_HOLD_SHOW_MS = 250;
+static constexpr uint32_t DUAL_RESET_MS     = 3000;
+static constexpr uint32_t PWR_STUCK_MAX_MS  = 12000;
+static constexpr uint32_t PMU_POLL_MS       = 25;
+static constexpr uint32_t BATT_POLL_MS      = 15000;
+static constexpr uint32_t FLASH_HOLD_MS     = 360;
 static constexpr uint32_t TOUCH_COOLDOWN_MS = 280;
+
+// AXP2101 INTEN2 (0x41) / INTSTS2 (0x49) PWRON IRQ bitmasks (Write-1-to-Clear)
+static constexpr uint8_t AXP_IRQ2_PKEY_POS   = 0x01;  // Bit 0: PWRON rising edge (released)
+static constexpr uint8_t AXP_IRQ2_PKEY_NEG   = 0x02;  // Bit 1: PWRON falling edge (pressed)
+static constexpr uint8_t AXP_IRQ2_PKEY_LONG  = 0x04;  // Bit 2: PWRON long press
+static constexpr uint8_t AXP_IRQ2_PKEY_SHORT = 0x08;  // Bit 3: PWRON short press
+static constexpr uint8_t AXP_IRQ2_PKEY_MASK  =
+    AXP_IRQ2_PKEY_POS | AXP_IRQ2_PKEY_NEG | AXP_IRQ2_PKEY_LONG | AXP_IRQ2_PKEY_SHORT;
 
 // Colors (RGB565) — Dark AMOLED palette matching the Vibe Watch macOS app
 static constexpr uint16_t C_BG          = 0x0000;  // #000000
@@ -49,20 +66,25 @@ static constexpr uint16_t C_CARD_FLASH  = 0x0A53;  // Deep sky tint flash
 static constexpr uint16_t C_CARD_OK     = 0x0B26;  // Deep emerald tint flash
 static constexpr uint16_t C_CARD_SKIP   = 0x39E2;  // Deep amber tint flash
 static constexpr uint16_t C_BORDER      = 0x3186;  // Subtle hairline
-static constexpr uint16_t C_BLUE        = 0x7E5F;  // Accent sky blue
-static constexpr uint16_t C_GREEN       = 0x76CC;  // Confirm emerald
-static constexpr uint16_t C_AMBER       = 0xFDAE;  // Warning amber
+static constexpr uint16_t C_BLUE        = 0x7E5F;  // Advertising / accent sky blue
+static constexpr uint16_t C_BLUE_DARK   = 0x0A53;  // Subtle blue header pill bg
+static constexpr uint16_t C_GREEN       = 0x76CC;  // Connected / confirmed emerald
+static constexpr uint16_t C_GREEN_DARK  = 0x0B26;  // Subtle green header pill bg
+static constexpr uint16_t C_AMBER       = 0xFDAE;  // Reconnecting / disconnected amber
+static constexpr uint16_t C_AMBER_DARK  = 0x39E2;  // Subtle amber header pill bg
 static constexpr uint16_t C_WHITE       = 0xF7BE;  // Soft white
 static constexpr uint16_t C_SILVER      = 0xA535;  // Secondary text
 static constexpr uint16_t C_DIM         = 0x5AEB;  // Tertiary label
 
-// Layout (368 x 448)
+// Layout (368 x 448) — all coordinates and sizes are even for QSPI alignment
 static constexpr int16_t CARD_X       = 20;
 static constexpr int16_t CARD_W       = 328;
 static constexpr int16_t CARD_H       = 154;
 static constexpr int16_t CARD_RADIUS  = 22;
 static constexpr int16_t CARD1_Y      = 68;
 static constexpr int16_t CARD2_Y      = 236;
+static constexpr int16_t BAR_H        = 56;
+static constexpr size_t  FOOTER_MAX   = 25;
 
 // ============================================================================
 // Hardware & Display State
@@ -70,6 +92,12 @@ static constexpr int16_t CARD2_Y      = 236;
 enum BoardVariant {
   VARIANT_V1_SH8601_FT3168 = 1,
   VARIANT_V2_CO5300_CST820 = 2,
+};
+
+enum BleUiState {
+  BLE_UI_ADVERTISING = 0,  // Blue: waiting for Mac
+  BLE_UI_CONNECTED   = 1,  // Green: Mac connected
+  BLE_UI_RECONNECT   = 2,  // Amber: disconnected -> auto re-advertising
 };
 
 static BoardVariant gVariant = VARIANT_V1_SH8601_FT3168;
@@ -82,36 +110,53 @@ static Arduino_SH8601 *gSh8601 = nullptr;
 static Arduino_CO5300 *gCo5300 = nullptr;
 static Arduino_GFX *gGfx = nullptr;
 
-// Offscreen 368 x 156 partial canvases eliminate flicker on QSPI updates
+// Offscreen partial canvases eliminate flicker on QSPI updates
 static Arduino_Canvas *gCardCanvas = nullptr;
 static Arduino_Canvas *gBarCanvas = nullptr;
 
 // ============================================================================
 // BLE State & Thread-Safe Write Queue
 // ============================================================================
+static NimBLEServer *gBleServer = nullptr;
 static NimBLECharacteristic *gNotifyChar = nullptr;
 static volatile bool gBleConnected = false;
-static volatile bool gBleNotifyReady = false;
+static volatile bool gBleDisconnectedEvent = false;
+static volatile uint32_t gIgnoreDisconnectUntilMs = 0;
 static bool gLastBleConnected = false;
+static BleUiState gBleUiState = BLE_UI_ADVERTISING;
 
 static portMUX_TYPE gRxMux = portMUX_INITIALIZER_UNLOCKED;
 static char gRxQueue[1024];
 static size_t gRxLen = 0;
 
 // ============================================================================
+// Physical Button Hold Tracking (for 3-second dual-button BLE reset)
+// ============================================================================
+static bool gBootHeld = false;
+static bool gPwrHeld = false;
+static uint32_t gPwrPressStartMs = 0;
+static bool gDualHolding = false;
+static uint32_t gDualHoldStartMs = 0;
+static bool gDualResetFired = false;
+static bool gSuppressUntilBothReleased = false;
+static uint32_t gLastProgressBucket = 0;
+
+// ============================================================================
 // Shortcut Legends & UI Dirty Flags
 // ============================================================================
 struct WatchUiState {
-  char b1Tap[20]    = "fn x2";
-  char b1Double[20] = "Esc";
-  char b2Tap[20]    = "Return";
-  char b2Double[20] = "Cmd+Z";
-  char status[16]   = "WAITING";
-  char lastEvent[28] = "Ready";
-  int flashBtn      = 0;       // 0=none, 1=BTN1, 2=BTN2
-  int flashDouble   = 0;       // 0=tap, 1=double
-  int flashTone     = 0;       // 0=local blue, 1=ok green, 2=skip amber
+  char b1Tap[20]     = "fn x2";
+  char b1Double[20]  = "Esc";
+  char b2Tap[20]     = "Return";
+  char b2Double[20]  = "Cmd+Z";
+  char status[16]    = "ADV";
+  char lastEvent[32] = "Adv: Vibe Watch";
+  int lastTone       = 0;     // 0=blue/info, 1=green/sent-ok, 2=amber/warn-notconn
+  int flashBtn       = 0;     // 0=none, 1=BTN1, 2=BTN2
+  int flashDouble    = 0;     // 0=tap, 1=double
+  int flashTone      = 0;     // 0=blue, 1=green, 2=amber
   uint32_t flashUntilMs = 0;
+  uint8_t resetProgressPct = 0;  // 0 when idle, 1..100 during dual-button 3s hold
 };
 
 static WatchUiState gUi;
@@ -128,7 +173,7 @@ struct TapClassifier {
   bool waitingSecond = false;
   uint32_t firstReleaseMs = 0;
 
-  // Returns 0 (none), 1 (single tap), or 2 (double tap)
+  // Returns 0 (none) or 2 (double tap)
   uint8_t feedTap(uint32_t now) {
     if (waitingSecond && (now - firstReleaseMs) <= DOUBLE_TAP_MS) {
       waitingSecond = false;
@@ -145,6 +190,10 @@ struct TapClassifier {
       return 1;
     }
     return 0;
+  }
+
+  void cancel() {
+    waitingSecond = false;
   }
 };
 
@@ -202,7 +251,8 @@ static void initPmu() {
   gHasPmu = true;
   uint8_t inten2 = 0;
   if (i2cReadReg(I2C_ADDR_AXP2101, 0x41, &inten2, 1)) {
-    inten2 |= 0x08;  // PWRON short press IRQ
+    // Enable positive/negative edges + short/long press IRQs for dual-button BLE reset
+    inten2 |= AXP_IRQ2_PKEY_MASK;
     i2cWriteReg(I2C_ADDR_AXP2101, 0x41, inten2);
   }
   i2cWriteReg(I2C_ADDR_AXP2101, 0x49, 0xFF);
@@ -213,15 +263,30 @@ static void initPmu() {
   Serial.printf("[PMU] AXP2101 ready (batt=%d%%)\n", gBatteryPercent);
 }
 
-static bool pollPwrShortPress() {
+// Polls AXP2101 PWR button edge + short-press events.
+// Returns true when a valid PWR short press should be fed to the tap classifier.
+static bool pollPwrButton(uint32_t now) {
   if (!gHasPmu) return false;
+  bool shortPressed = false;
   uint8_t sts2 = 0;
-  if (!i2cReadReg(I2C_ADDR_AXP2101, 0x49, &sts2, 1)) return false;
-  if (sts2 != 0) {
+  if (i2cReadReg(I2C_ADDR_AXP2101, 0x49, &sts2, 1) && sts2 != 0) {
     i2cWriteReg(I2C_ADDR_AXP2101, 0x49, sts2);
-    if (sts2 & 0x08) return true;
+    if (sts2 & AXP_IRQ2_PKEY_NEG) {
+      gPwrHeld = true;
+      gPwrPressStartMs = now;
+    }
+    if (sts2 & AXP_IRQ2_PKEY_SHORT) {
+      shortPressed = true;
+    }
+    if (sts2 & AXP_IRQ2_PKEY_POS) {
+      gPwrHeld = false;
+    }
   }
-  return false;
+  // Safety guard if a rising edge IRQ was ever missed
+  if (gPwrHeld && (now - gPwrPressStartMs > PWR_STUCK_MAX_MS)) {
+    gPwrHeld = false;
+  }
+  return shortPressed;
 }
 
 static void refreshBattery(bool notifyBle) {
@@ -290,7 +355,7 @@ static void initDisplayAndTouch() {
 
   gCardCanvas = new Arduino_Canvas(CARD_W, CARD_H, gGfx, CARD_X, 0);
   if (gCardCanvas) gCardCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
-  gBarCanvas = new Arduino_Canvas(LCD_WIDTH, 56, gGfx, 0, 0);
+  gBarCanvas = new Arduino_Canvas(LCD_WIDTH, BAR_H, gGfx, 0, 0);
   if (gBarCanvas) gBarCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
   Serial.println("[LCD] QSPI AMOLED initialized (368x448)");
@@ -308,18 +373,42 @@ static bool readTouchPoint(int16_t &x, int16_t &y) {
 }
 
 // ============================================================================
-// UI Rendering (Partial QSPI Updates)
+// UI Rendering (Color-Coded BLE Status + Live Event Log + Reset Progress)
 // ============================================================================
-static void copyTrimmed(char *dst, size_t dstSize, const char *src) {
+static void copyTrimmed(char *dst, size_t dstSize, const char *src, size_t maxChars = 0) {
   if (!dst || dstSize == 0) return;
+  size_t limit = dstSize - 1;
+  if (maxChars > 0 && maxChars < limit) limit = maxChars;
   size_t i = 0;
-  while (src[i] != '\0' && i + 1 < dstSize) {
+  while (src[i] != '\0' && i < limit) {
     char c = src[i];
     // Keep printable ASCII so built-in bitmap font stays crisp
     dst[i] = (c >= 0x20 && c <= 0x7E) ? c : ' ';
     ++i;
   }
   dst[i] = '\0';
+}
+
+static void setLastEvent(const char *msg, int tone) {
+  copyTrimmed(gUi.lastEvent, sizeof(gUi.lastEvent), msg, FOOTER_MAX);
+  gUi.lastTone = tone;
+  gDirtyFooter = true;
+}
+
+static void setBleUiState(BleUiState state) {
+  gBleUiState = state;
+  switch (state) {
+    case BLE_UI_ADVERTISING:
+      copyTrimmed(gUi.status, sizeof(gUi.status), "ADV");
+      break;
+    case BLE_UI_CONNECTED:
+      copyTrimmed(gUi.status, sizeof(gUi.status), "LINK");
+      break;
+    case BLE_UI_RECONNECT:
+      copyTrimmed(gUi.status, sizeof(gUi.status), "RETRY");
+      break;
+  }
+  gDirtyHeader = true;
 }
 
 static void triggerFlash(int buttonId, bool isDouble, int tone) {
@@ -336,30 +425,50 @@ static void drawHeader() {
   if (!gGfx || !gBarCanvas) return;
   gBarCanvas->fillScreen(C_BG);
 
-  // BLE status dot
-  uint16_t dotColor = gBleConnected ? C_GREEN : C_AMBER;
-  gBarCanvas->fillCircle(28, 30, 6, dotColor);
+  uint16_t stateColor = C_BLUE;
+  uint16_t pillBg = C_BLUE_DARK;
+  switch (gBleUiState) {
+    case BLE_UI_ADVERTISING:
+      stateColor = C_BLUE;
+      pillBg = C_BLUE_DARK;
+      break;
+    case BLE_UI_CONNECTED:
+      stateColor = C_GREEN;
+      pillBg = C_GREEN_DARK;
+      break;
+    case BLE_UI_RECONNECT:
+      stateColor = C_AMBER;
+      pillBg = C_AMBER_DARK;
+      break;
+  }
 
+  // Color-coded BLE status dot + advertised device name
+  gBarCanvas->fillCircle(28, 29, 7, stateColor);
   gBarCanvas->setTextSize(2);
   gBarCanvas->setTextColor(C_WHITE);
-  gBarCanvas->setCursor(44, 23);
-  gBarCanvas->print("VIBE WATCH");
+  gBarCanvas->setCursor(44, 22);
+  gBarCanvas->print(DEVICE_NAME);
 
-  // Status badge / battery on the right
-  char rightText[24];
+  // Right-side color-coded status pill (ADV / LINK / RETRY + optional battery %)
+  char pillText[20];
   if (gBatteryPercent >= 0) {
-    snprintf(rightText, sizeof(rightText), "%s %d%%", gBleConnected ? "BLE" : "WAIT", gBatteryPercent);
+    snprintf(pillText, sizeof(pillText), "%s %d%%", gUi.status, gBatteryPercent);
   } else {
-    snprintf(rightText, sizeof(rightText), "%s", gBleConnected ? gUi.status : "SCAN");
+    snprintf(pillText, sizeof(pillText), "%s", gUi.status);
   }
-  gBarCanvas->setTextSize(2);
-  gBarCanvas->setTextColor(gBleConnected ? C_BLUE : C_SILVER);
-  int16_t tw = static_cast<int16_t>(strlen(rightText)) * 12;
-  gBarCanvas->setCursor(LCD_WIDTH - 22 - tw, 23);
-  gBarCanvas->print(rightText);
+  int16_t tw = static_cast<int16_t>(strlen(pillText)) * 12;
+  int16_t pillW = tw + 18;
+  int16_t pillX = LCD_WIDTH - 20 - pillW;
+  gBarCanvas->fillRoundRect(pillX, 15, pillW, 28, 10, pillBg);
+  gBarCanvas->drawRoundRect(pillX, 15, pillW, 28, 10, stateColor);
+  gBarCanvas->setTextColor(stateColor);
+  gBarCanvas->setCursor(pillX + 9, 22);
+  gBarCanvas->print(pillText);
 
-  gBarCanvas->drawFastHLine(20, 52, LCD_WIDTH - 40, C_BORDER);
-  gGfx->draw16bitRGBBitmap(0, 0, gBarCanvas->getFramebuffer(), LCD_WIDTH, 56);
+  // Crisp colored accent rule along header bottom
+  gBarCanvas->drawFastHLine(20, 52, LCD_WIDTH - 40, stateColor);
+  gBarCanvas->drawFastHLine(20, 53, LCD_WIDTH - 40, stateColor);
+  gGfx->draw16bitRGBBitmap(0, 0, gBarCanvas->getFramebuffer(), LCD_WIDTH, BAR_H);
   gDirtyHeader = false;
 }
 
@@ -440,21 +549,45 @@ static void drawFooter() {
   gBarCanvas->fillScreen(C_BG);
   gBarCanvas->drawFastHLine(20, 4, LCD_WIDTH - 40, C_BORDER);
 
-  bool activeFlash = (gUi.flashBtn != 0) && (millis() < gUi.flashUntilMs);
-  uint16_t dot = C_DIM;
-  if (activeFlash) {
-    dot = (gUi.flashTone == 1) ? C_GREEN : (gUi.flashTone == 2 ? C_AMBER : C_BLUE);
-  } else if (gBleConnected) {
-    dot = C_GREEN;
+  if (gUi.resetProgressPct > 0) {
+    // Visual dual-button hold progress bar for BLE reset
+    gBarCanvas->setTextSize(2);
+    gBarCanvas->setTextColor(C_AMBER);
+    gBarCanvas->setCursor(22, 12);
+    gBarCanvas->print("Hold 3s: Reset BLE");
+
+    int16_t barX = 22;
+    int16_t barY = 36;
+    int16_t barW = LCD_WIDTH - 44;
+    int16_t barH = 10;
+    int16_t fillW = static_cast<int16_t>((barW * gUi.resetProgressPct) / 100);
+    gBarCanvas->drawRoundRect(barX, barY, barW, barH, 4, C_BORDER);
+    if (fillW > 2) {
+      gBarCanvas->fillRoundRect(barX + 1, barY + 1, fillW - 2, barH - 2, 3,
+                                gUi.resetProgressPct >= 95 ? C_GREEN : C_AMBER);
+    }
+  } else {
+    // Live 1-line last-event log
+    uint16_t dot = C_BLUE;
+    uint16_t textCol = C_SILVER;
+    if (gUi.lastTone == 1) {
+      dot = C_GREEN;
+      textCol = C_WHITE;
+    } else if (gUi.lastTone == 2) {
+      dot = C_AMBER;
+      textCol = C_AMBER;
+    } else if (gBleUiState == BLE_UI_CONNECTED) {
+      dot = C_GREEN;
+      textCol = C_SILVER;
+    }
+    gBarCanvas->fillCircle(28, 28, 5, dot);
+    gBarCanvas->setTextSize(2);
+    gBarCanvas->setTextColor(textCol);
+    gBarCanvas->setCursor(44, 21);
+    gBarCanvas->print(gUi.lastEvent);
   }
-  gBarCanvas->fillCircle(28, 28, 5, dot);
 
-  gBarCanvas->setTextSize(2);
-  gBarCanvas->setTextColor(activeFlash ? C_WHITE : C_SILVER);
-  gBarCanvas->setCursor(44, 21);
-  gBarCanvas->print(gUi.lastEvent);
-
-  gGfx->draw16bitRGBBitmap(0, LCD_HEIGHT - 56, gBarCanvas->getFramebuffer(), LCD_WIDTH, 56);
+  gGfx->draw16bitRGBBitmap(0, LCD_HEIGHT - BAR_H, gBarCanvas->getFramebuffer(), LCD_WIDTH, BAR_H);
   gDirtyFooter = false;
 }
 
@@ -473,17 +606,20 @@ static void renderIfDirty() {
 }
 
 // ============================================================================
-// BLE Callbacks & Protocol Handling
+// BLE Callbacks, Reset & Protocol Handling
 // ============================================================================
 class WatchServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer * /*server*/, NimBLEConnInfo & /*connInfo*/) override {
     gBleConnected = true;
+    gBleDisconnectedEvent = false;
     Serial.println("[BLE] Connected");
   }
 
   void onDisconnect(NimBLEServer * /*server*/, NimBLEConnInfo & /*connInfo*/, int reason) override {
     gBleConnected = false;
-    gBleNotifyReady = false;
+    if (millis() >= gIgnoreDisconnectUntilMs) {
+      gBleDisconnectedEvent = true;
+    }
     Serial.printf("[BLE] Disconnected (reason=%d), restarting advertising\n", reason);
     NimBLEDevice::startAdvertising();
   }
@@ -517,10 +653,10 @@ static void initBle() {
   NimBLEDevice::setPower(ESP_PWR_LVL_P6);
   NimBLEDevice::setMTU(185);
 
-  NimBLEServer *server = NimBLEDevice::createServer();
-  server->setCallbacks(&gServerCallbacks);
+  gBleServer = NimBLEDevice::createServer();
+  gBleServer->setCallbacks(&gServerCallbacks);
 
-  NimBLEService *svc = server->createService(SVC_UUID);
+  NimBLEService *svc = gBleServer->createService(SVC_UUID);
 
   gNotifyChar = svc->createCharacteristic(
       NOTIFY_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
@@ -538,27 +674,69 @@ static void initBle() {
   adv->enableScanResponse(true);
   adv->start();
 
+  setBleUiState(BLE_UI_ADVERTISING);
+  setLastEvent("Adv: Vibe Watch", 0);
   Serial.println("[BLE] Advertising as 'Vibe Watch'");
+}
+
+// Forces client disconnect, clears bonding/security state, and restarts advertising.
+static void performBleReset() {
+  Serial.println("[BLE] Dual-button reset triggered (3s hold)");
+  gBtn1Tap.cancel();
+  gBtn2Tap.cancel();
+
+  NimBLEDevice::stopAdvertising();
+  gIgnoreDisconnectUntilMs = millis() + 800;
+
+  if (gBleServer) {
+    std::vector<uint16_t> peers = gBleServer->getPeerDevices();
+    for (uint16_t handle : peers) {
+      gBleServer->disconnect(handle);
+    }
+  }
+  delay(60);
+
+  NimBLEDevice::deleteAllBonds();
+
+  portENTER_CRITICAL(&gRxMux);
+  gRxLen = 0;
+  gRxQueue[0] = '\0';
+  portEXIT_CRITICAL(&gRxMux);
+
+  gBleConnected = false;
+  gLastBleConnected = false;
+  gBleDisconnectedEvent = false;
+  gUi.resetProgressPct = 0;
+
+  setBleUiState(BLE_UI_ADVERTISING);
+  setLastEvent("BLE Reset -> Advertising", 1);
+  gDirtyCard1 = true;
+  gDirtyCard2 = true;
+
+  NimBLEDevice::startAdvertising();
+  Serial.println("[BLE] Bonds cleared; advertising restarted as 'Vibe Watch'");
 }
 
 static void emitGestureEvent(uint8_t buttonId, bool isDouble) {
   char payload[12];
   snprintf(payload, sizeof(payload), "B%u:%u", buttonId, isDouble ? 2 : 1);
 
-  if (buttonId == 1) {
-    snprintf(gUi.lastEvent, sizeof(gUi.lastEvent), "BTN1%s -> %s",
-             isDouble ? " x2" : "", isDouble ? gUi.b1Double : gUi.b1Tap);
-  } else {
-    snprintf(gUi.lastEvent, sizeof(gUi.lastEvent), "BTN2%s -> %s",
-             isDouble ? " x2" : "", isDouble ? gUi.b2Double : gUi.b2Tap);
-  }
-  triggerFlash(buttonId, isDouble, 0);
+  const char *legend = (buttonId == 1)
+                           ? (isDouble ? gUi.b1Double : gUi.b1Tap)
+                           : (isDouble ? gUi.b2Double : gUi.b2Tap);
 
   if (gBleConnected && gNotifyChar) {
     gNotifyChar->setValue(reinterpret_cast<const uint8_t *>(payload), strlen(payload));
-    gNotifyChar->notify();
-    Serial.printf("[BLE TX] %s\n", payload);
+    bool ok = gNotifyChar->notify();
+    char line[36];
+    snprintf(line, sizeof(line), "%s: BTN%u%s (%s)",
+             ok ? "Sent" : "Err", buttonId, isDouble ? "x2" : "", legend);
+    setLastEvent(line, ok ? 1 : 2);
+    triggerFlash(buttonId, isDouble, ok ? 0 : 2);
+    Serial.printf("[BLE TX] %s (%s)\n", payload, ok ? "ok" : "notify failed");
   } else {
+    setLastEvent("Not connected", 2);
+    triggerFlash(buttonId, isDouble, 2);
     Serial.printf("[LOCAL] %s (not connected)\n", payload);
   }
 }
@@ -579,8 +757,11 @@ static void applyWriteLine(const char *line) {
     copyTrimmed(gUi.b2Double, sizeof(gUi.b2Double), line + 4);
     gDirtyCard2 = true;
   } else if (strncmp(line, "ST=", 3) == 0) {
-    copyTrimmed(gUi.status, sizeof(gUi.status), line + 3);
-    gDirtyHeader = true;
+    // Keep status badge color-coded to real BLE state unless connected
+    if (gBleConnected) {
+      copyTrimmed(gUi.status, sizeof(gUi.status), line + 3);
+      gDirtyHeader = true;
+    }
   } else if (strncmp(line, "FL=", 3) == 0) {
     // Format: FL=B1:1:ok  or  FL=B2:2:skip
     const char *p = line + 3;
@@ -588,8 +769,10 @@ static void applyWriteLine(const char *line) {
     bool isDouble = (strlen(p) >= 4 && p[3] == '2');
     bool isOk = (strstr(p, ":ok") != nullptr);
     if (btn != 0) {
-      snprintf(gUi.lastEvent, sizeof(gUi.lastEvent), "%s BTN%d%s",
-               isOk ? "Sent" : "Skip", btn, isDouble ? " x2" : "");
+      char msg[32];
+      snprintf(msg, sizeof(msg), "Mac %s: BTN%d%s",
+               isOk ? "OK" : "skip", btn, isDouble ? "x2" : "");
+      setLastEvent(msg, isOk ? 1 : 2);
       triggerFlash(btn, isDouble, isOk ? 1 : 2);
     }
   }
@@ -614,7 +797,6 @@ static void processRxQueue() {
   while (line && *line != '\0') {
     char *nl = strchr(line, '\n');
     if (nl) *nl = '\0';
-    // Strip trailing CR if present
     size_t l = strlen(line);
     if (l > 0 && line[l - 1] == '\r') line[l - 1] = '\0';
     if (line[0] != '\0') {
@@ -630,7 +812,6 @@ static void processRxQueue() {
 // ============================================================================
 static void pollBootButton(uint32_t now) {
   static bool lastRaw = false;
-  static bool stablePressed = false;
   static uint32_t lastBounceMs = 0;
   static uint32_t pressedAtMs = 0;
 
@@ -640,15 +821,56 @@ static void pollBootButton(uint32_t now) {
     lastBounceMs = now;
   }
   if (now - lastBounceMs >= DEBOUNCE_MS) {
-    if (raw && !stablePressed) {
-      stablePressed = true;
+    if (raw && !gBootHeld) {
+      gBootHeld = true;
       pressedAtMs = now;
-    } else if (!raw && stablePressed) {
-      stablePressed = false;
-      if (now - pressedAtMs < MAX_TAP_HOLD_MS) {
+    } else if (!raw && gBootHeld) {
+      gBootHeld = false;
+      if (!gSuppressUntilBothReleased && !gPwrHeld && (now - pressedAtMs < MAX_TAP_HOLD_MS)) {
         uint8_t ev = gBtn1Tap.feedTap(now);
         if (ev == 2) emitGestureEvent(1, true);
       }
+    }
+  }
+}
+
+static void updateDualButtonReset(uint32_t now) {
+  if (gBootHeld && gPwrHeld) {
+    if (!gDualHolding) {
+      gDualHolding = true;
+      gDualHoldStartMs = now;
+      gDualResetFired = false;
+      gSuppressUntilBothReleased = true;
+      gLastProgressBucket = 0;
+      gBtn1Tap.cancel();
+      gBtn2Tap.cancel();
+    }
+    uint32_t elapsed = now - gDualHoldStartMs;
+    if (!gDualResetFired) {
+      if (elapsed >= DUAL_RESET_MS) {
+        gDualResetFired = true;
+        performBleReset();
+      } else if (elapsed >= DUAL_HOLD_SHOW_MS) {
+        uint8_t pct = static_cast<uint8_t>((elapsed * 100) / DUAL_RESET_MS);
+        uint32_t bucket = pct / 4;  // ~25 smooth steps with minimal QSPI traffic
+        if (bucket != gLastProgressBucket) {
+          gLastProgressBucket = bucket;
+          gUi.resetProgressPct = pct;
+          gDirtyFooter = true;
+        }
+      }
+    }
+  } else {
+    if (gDualHolding) {
+      gDualHolding = false;
+      if (gUi.resetProgressPct != 0) {
+        gUi.resetProgressPct = 0;
+        gDirtyFooter = true;
+      }
+    }
+    if (!gBootHeld && !gPwrHeld) {
+      gSuppressUntilBothReleased = false;
+      gDualResetFired = false;
     }
   }
 }
@@ -659,7 +881,8 @@ static void pollTouchButtons(uint32_t now) {
   int16_t tx = 0, ty = 0;
 
   bool pressed = readTouchPoint(tx, ty);
-  if (pressed && !touchDown && (now - lastTouchEmitMs >= TOUCH_COOLDOWN_MS)) {
+  if (pressed && !touchDown && !gSuppressUntilBothReleased &&
+      (now - lastTouchEmitMs >= TOUCH_COOLDOWN_MS)) {
     touchDown = true;
     lastTouchEmitMs = now;
     if (ty >= CARD1_Y && ty <= CARD1_Y + CARD_H) {
@@ -694,6 +917,7 @@ void setup() {
   initDisplayAndTouch();
   renderIfDirty();
   initBle();
+  renderIfDirty();
 
   Serial.printf("[BOOT] Ready (freeHeap=%u B)\n", static_cast<unsigned>(ESP.getFreeHeap()));
 }
@@ -705,26 +929,37 @@ void loop() {
 
   if (gBleConnected != gLastBleConnected) {
     gLastBleConnected = gBleConnected;
-    copyTrimmed(gUi.status, sizeof(gUi.status), gBleConnected ? "LINK" : "SCAN");
-    copyTrimmed(gUi.lastEvent, sizeof(gUi.lastEvent), gBleConnected ? "Connected" : "Advertising...");
-    gDirtyHeader = true;
-    gDirtyFooter = true;
+    if (gBleConnected) {
+      setBleUiState(BLE_UI_CONNECTED);
+      setLastEvent("Connected to Mac", 1);
+    } else if (gBleDisconnectedEvent) {
+      gBleDisconnectedEvent = false;
+      setBleUiState(BLE_UI_RECONNECT);
+      setLastEvent("Reconnecting...", 2);
+    } else {
+      setBleUiState(BLE_UI_ADVERTISING);
+      setLastEvent("Adv: Vibe Watch", 0);
+    }
   }
 
   processRxQueue();
   pollBootButton(now);
-  pollTouchButtons(now);
 
   if (now - lastPmuPollMs >= PMU_POLL_MS) {
     lastPmuPollMs = now;
-    if (pollPwrShortPress()) {
+    if (pollPwrButton(now) && !gSuppressUntilBothReleased && !gBootHeld) {
       uint8_t ev = gBtn2Tap.feedTap(now);
       if (ev == 2) emitGestureEvent(2, true);
     }
   }
 
-  if (gBtn1Tap.tick(now) == 1) emitGestureEvent(1, false);
-  if (gBtn2Tap.tick(now) == 1) emitGestureEvent(2, false);
+  updateDualButtonReset(now);
+  pollTouchButtons(now);
+
+  if (!gSuppressUntilBothReleased) {
+    if (gBtn1Tap.tick(now) == 1) emitGestureEvent(1, false);
+    if (gBtn2Tap.tick(now) == 1) emitGestureEvent(2, false);
+  }
 
   if (now - lastBattPollMs >= BATT_POLL_MS) {
     lastBattPollMs = now;

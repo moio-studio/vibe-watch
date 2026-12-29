@@ -48,15 +48,18 @@ Once a **Waveshare ESP32-C6-Touch-AMOLED-1.8** is connected:
 
 1. Flash firmware via `PORT=/dev/cu.usbmodemXXXX ./firmware/build.sh upload`.
 2. Verify boot auto-detection (`V1 SH8601 + FT3168` or `V2 CO5300 + CST820`) on serial monitor (`115200`).
-3. Confirm AMOLED renders `VIBE WATCH`, `BTN 1 / BOOT`, and `BTN 2 / PWR` cards without flicker.
-4. Launch `Vibe Watch.app`, grant Accessibility permission, and click **Start listening**.
-5. Confirm BLE connects automatically and updates the watch screen legends (`fn x2`, `Esc`, `Return`, `Cmd+Z`).
-6. Change a shortcut on the Mac and confirm the watch screen updates immediately.
-7. Focus a plain text editor (not Vibe Watch) and test:
-   - `BOOT` single tap → macOS Dictation (`fn ×2`)
+3. Confirm AMOLED renders `Vibe Watch` with **blue (`ADV`)** header status, `BTN 1 / BOOT`, `BTN 2 / PWR` cards, and `Adv: Vibe Watch` in the bottom event bar without flicker.
+4. Press `BOOT` or `PWR` while disconnected and confirm the bottom 1-line log shows `Not connected` with an amber indicator.
+5. Launch `Vibe Watch.app`, grant Accessibility permission, and click **Start listening**.
+6. Confirm BLE connects automatically, the watch header switches to **green (`LINK`)**, the bottom bar shows `Connected to Mac`, and legends update (`fn x2`, `Esc`, `Return`, `Cmd+Z`).
+7. Change a shortcut on the Mac and confirm the watch screen updates immediately.
+8. Focus a plain text editor (not Vibe Watch) and test:
+   - `BOOT` single tap → macOS Dictation (`fn ×2`), watch log shows `Sent: BTN1 (fn x2)` then `Mac OK: BTN1`
    - `BOOT` double tap → `Esc`
    - `PWR` single tap → `Return`
    - `PWR` double tap → `⌘Z`
-8. Confirm both the watch LCD and Mac live feedback bar flash confirmation on send (`ok`) and skip (`skip`) when Vibe Watch itself or a password field is focused.
-9. Test touchscreen card taps as a fallback for `B1:1` / `B2:1`.
-10. Disconnect/reconnect power on the watch and verify automatic BLE reconnection and legend re-sync.
+9. Confirm both the watch LCD and Mac live feedback bar flash confirmation on send (`Mac OK`) and skip (`Mac skip`) when Vibe Watch itself or a password field is focused.
+10. Temporarily stop listening / close the Mac app and confirm the watch header switches to **amber (`RETRY`)** with `Reconnecting...`.
+11. Hold **both `BOOT` + `PWR` together for 3 seconds** (release right after confirmation, before AXP2101 ~6s power-off): confirm the `Hold 3s: Reset BLE` progress bar fills, no accidental shortcut fires, and the watch resets to **blue (`ADV`)** with `BLE Reset -> Advertising`.
+12. Test touchscreen card taps as a fallback for `B1:1` / `B2:1`.
+13. Disconnect/reconnect power on the watch and verify automatic BLE reconnection and legend re-sync.
