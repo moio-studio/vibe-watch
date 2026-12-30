@@ -99,9 +99,9 @@ struct DeviceDetails: View {
                 )
                 Text(
                     lang.text(
-                        "v0.0.1 说明：macOS 应用与固件编译已通过验证；ESP32-C6 实机硬件测试待进行。",
-                        "v0.0.1 status: macOS app and firmware compile cleanly; physical ESP32-C6 hardware testing is pending.",
-                        ja: "v0.0.1 状況：macOS アプリとファームウェアのビルド確認済み。ESP32-C6 実機検証は未実施です。"
+                        "v0.2.0 说明：macOS 应用构建、测试与固件编译已通过；V2 实机已确认写入与广播启动，连接、按键与画面观感待验证。",
+                        "v0.2.0 status: macOS app and firmware compile cleanly; V2 flash/boot/advertising confirmed, while connection, key sending, and visuals remain unverified.",
+                        ja: "v0.2.0 状況：アプリとファームのビルド確認済み。V2 実機は書き込み・発信開始まで確認済みで、接続・キー送信・画面とタッチは未確認です。"
                     )
                 )
             }
