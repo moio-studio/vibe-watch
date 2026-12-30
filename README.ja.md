@@ -96,9 +96,9 @@ esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB
 
 ## macOS アプリの導入
 
-### 1. v0.0.1 プレリリースをダウンロード（arm64・アドホック署名）
+### 1. v0.3.0 をダウンロード（arm64・アドホック署名）
 
-[v0.0.1 リリースページ](https://github.com/moio-studio/vibe-watch/releases/tag/v0.0.1) から `Vibe-Watch-0.0.1-macOS-arm64-adhoc.zip` をダウンロードして展開し、`Vibe Watch.app` を `/Applications` へ移動してください。
+[v0.3.0 リリースページ](https://github.com/moio-studio/vibe-watch/releases/tag/v0.3.0) から `Vibe-Watch-0.3.0-macOS-arm64-adhoc.zip` をダウンロードして展開し、`Vibe Watch.app` を `/Applications` へ移動してください。
 
 公証なしのアドホック署名版のため、初回起動時に macOS にブロックされた場合は quarantine 属性を削除します。
 

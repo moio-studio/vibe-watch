@@ -96,9 +96,9 @@ When flashing Vibe Watch over a board that previously ran different firmware:
 
 ## macOS App Installation
 
-### Option 1: Download v0.0.1 prerelease (arm64, ad-hoc signed)
+### Option 1: Download v0.3.0 (arm64, ad-hoc signed)
 
-Download `Vibe-Watch-0.0.1-macOS-arm64-adhoc.zip` from the [v0.0.1 release page](https://github.com/moio-studio/vibe-watch/releases/tag/v0.0.1), unzip it, and move `Vibe Watch.app` to `/Applications`.
+Download `Vibe-Watch-0.3.0-macOS-arm64-adhoc.zip` from the [v0.3.0 release page](https://github.com/moio-studio/vibe-watch/releases/tag/v0.3.0), unzip it, and move `Vibe Watch.app` to `/Applications`.
 
 Because the prerelease is ad-hoc signed (not Apple notarized), remove the quarantine flag once if macOS blocks the first launch:
 

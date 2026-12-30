@@ -42,7 +42,7 @@ Covers:
 ./firmware/build.sh compile
 ```
 
-## Physical Hardware Verification Checklist (Pending for v0.0.1)
+## Physical Hardware Verification Checklist (Pending for v0.3.0)
 
 Once a **Waveshare ESP32-C6-Touch-AMOLED-1.8** is connected:
 

@@ -88,9 +88,9 @@ PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
 
 ## macOS 应用安装
 
-### 1. 下载 v0.0.1 预发布版（arm64，ad-hoc 签名）
+### 1. 下载 v0.3.0（arm64，ad-hoc 签名）
 
-前往 [v0.0.1 发布页面](https://github.com/moio-studio/vibe-watch/releases/tag/v0.0.1) 下载 `Vibe-Watch-0.0.1-macOS-arm64-adhoc.zip`，解压后将 `Vibe Watch.app` 拖入 `/Applications`。
+前往 [v0.3.0 发布页面](https://github.com/moio-studio/vibe-watch/releases/tag/v0.3.0) 下载 `Vibe-Watch-0.3.0-macOS-arm64-adhoc.zip`，解压后将 `Vibe Watch.app` 拖入 `/Applications`。
 
 若首次启动被 macOS 拦截，请执行：
 

@@ -107,9 +107,9 @@ struct DeviceDetails: View {
                 )
                 Text(
                     lang.text(
-                        "v0.2.3 说明：已修复按下按键后因 millis 无符号下溢导致屏幕立即熄灭的缺陷，并将 CO5300 局部高亮改为偶数对齐矩形及正确 SLPOUT→DISPON 唤醒顺序。",
-                        "v0.2.3 status: Fixed instant LCD off bug from millis() unsigned underflow; CO5300 partial indicator uses even-aligned fillRect and SLPOUT→DISPON wake order.",
-                        ja: "v0.2.3 状況：ボタン押下直後に millis() のアンダーフローで画面が即消灯する不具合を修正。CO5300 局所バーの偶数 fillRect 化と SLPOUT→DISPON 復帰順に対応しました。"
+                        "v0.3.0 说明：已修复按下按键后因 millis 无符号下溢导致屏幕立即熄灭的缺陷，并将 CO5300 局部高亮改为偶数对齐矩形及正确 SLPOUT→DISPON 唤醒顺序。",
+                        "v0.3.0 status: Fixed instant LCD off bug from millis() unsigned underflow; CO5300 partial indicator uses even-aligned fillRect and SLPOUT→DISPON wake order.",
+                        ja: "v0.3.0 状況：ボタン押下直後に millis() のアンダーフローで画面が即消灯する不具合を修正。CO5300 局所バーの偶数 fillRect 化と SLPOUT→DISPON 復帰順に対応しました。"
                     )
                 )
             }

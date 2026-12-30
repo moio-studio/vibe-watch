@@ -1,5 +1,5 @@
 /*
- * Vibe Watch v0.2.3 — ESP32-C6 BLE Shortcut Remote Firmware
+ * Vibe Watch v0.3.0 — ESP32-C6 BLE Shortcut Remote Firmware
  * Target board: Waveshare ESP32-C6-Touch-AMOLED-1.8 (368x448 QSPI AMOLED)
  *
  * Features:
@@ -1016,7 +1016,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("=== Vibe Watch v0.2.3 (ESP32-C6 BLE Shortcut Remote) ===");
+  Serial.println("=== Vibe Watch v0.3.0 (ESP32-C6 BLE Shortcut Remote) ===");
 
   pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
   Wire.begin(IIC_SDA, IIC_SCL);
