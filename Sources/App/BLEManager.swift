@@ -20,20 +20,35 @@ final class BLEManager: NSObject {
     private var rescanTask: Task<Void, Never>?
     private var pendingLegendLines: [String]?
     private var active = false
+    private(set) var pinnedWatchID: String?
 
     private let onStatus: (WatchStatus) -> Void
     private let onGesture: (TapAction) -> Void
     private let onBattery: (Int) -> Void
+    private let onPinWatch: (String) -> Void
 
     init(
+        pinnedWatchID: String?,
         onStatus: @escaping (WatchStatus) -> Void,
         onGesture: @escaping (TapAction) -> Void,
-        onBattery: @escaping (Int) -> Void
+        onBattery: @escaping (Int) -> Void,
+        onPinWatch: @escaping (String) -> Void
     ) {
+        self.pinnedWatchID = pinnedWatchID
         self.onStatus = onStatus
         self.onGesture = onGesture
         self.onBattery = onBattery
+        self.onPinWatch = onPinWatch
         super.init()
+    }
+
+    func setPinnedWatchID(_ id: String?) {
+        pinnedWatchID = id
+        if id == nil, active {
+            // Re-scan cleanly so a newly selected watch can be pinned.
+            stop()
+            start()
+        }
     }
 
     func start() {
@@ -163,9 +178,16 @@ extension BLEManager: CBCentralManagerDelegate {
             guard self.active, self.peripheral == nil else { return }
             // The scan is already filtered by service UUID. Do not filter by name:
             // macOS may keep a stale cached peripheral.name from a previous firmware.
+            let identifier = peripheral.identifier.uuidString
+            if let pinned = self.pinnedWatchID, pinned != identifier {
+                watchLog.notice(
+                    "Ignoring unpinned Vibe Watch candidate: \(identifier, privacy: .public) (pinned=\(pinned, privacy: .public))"
+                )
+                return
+            }
             let localName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
             watchLog.notice(
-                "Discovered Vibe Watch: \(peripheral.identifier.uuidString, privacy: .public) localName=\(localName ?? "-", privacy: .public) peripheralName=\(peripheral.name ?? "-", privacy: .public)"
+                "Discovered Vibe Watch: \(identifier, privacy: .public) localName=\(localName ?? "-", privacy: .public) peripheralName=\(peripheral.name ?? "-", privacy: .public)"
             )
             self.rescanTask?.cancel()
             self.rescanTask = nil
@@ -295,6 +317,12 @@ extension BLEManager: CBPeripheralDelegate {
             self.setupTimeoutTask?.cancel()
             self.setupTimeoutTask = nil
             self.notifyReady = true
+            let identifier = peripheral.identifier.uuidString
+            if self.pinnedWatchID == nil {
+                self.pinnedWatchID = identifier
+                self.onPinWatch(identifier)
+                watchLog.notice("Pinned Vibe Watch identifier: \(identifier, privacy: .public)")
+            }
             watchLog.notice("Vibe Watch ready (notifications enabled)")
             self.onStatus(.connected)
             if let lines = self.pendingLegendLines {

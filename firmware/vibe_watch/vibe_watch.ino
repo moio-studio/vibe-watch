@@ -133,6 +133,7 @@ static Arduino_Canvas *gBarCanvas = nullptr;
 static NimBLEServer *gBleServer = nullptr;
 static NimBLECharacteristic *gNotifyChar = nullptr;
 static volatile bool gBleConnected = false;
+static volatile bool gBleEncrypted = false;
 static volatile bool gBleDisconnectedEvent = false;
 static volatile uint32_t gIgnoreDisconnectUntilMs = 0;
 static bool gLastBleConnected = false;
@@ -309,7 +310,7 @@ static void refreshBattery(bool notifyBle) {
     if (pct != gBatteryPercent) {
       gBatteryPercent = pct;
       gDirtyHeader = true;
-      if (notifyBle && gBleConnected && gNotifyChar) {
+      if (notifyBle && gBleConnected && gBleEncrypted && gNotifyChar) {
         char payload[16];
         snprintf(payload, sizeof(payload), "BAT:%d", gBatteryPercent);
         gNotifyChar->setValue(reinterpret_cast<const uint8_t *>(payload), strlen(payload));
@@ -675,14 +676,32 @@ static void renderIfDirty() {
 // BLE Callbacks, Reset & Protocol Handling
 // ============================================================================
 class WatchServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer * /*server*/, NimBLEConnInfo & /*connInfo*/) override {
+  void onConnect(NimBLEServer * /*server*/, NimBLEConnInfo &connInfo) override {
     gBleConnected = true;
+    gBleEncrypted = connInfo.isEncrypted();
     gBleDisconnectedEvent = false;
-    Serial.println("[BLE] Connected");
+    Serial.printf("[BLE] Connected (encrypted=%d bonded=%d)\n",
+                  connInfo.isEncrypted() ? 1 : 0,
+                  connInfo.isBonded() ? 1 : 0);
+    if (!connInfo.isEncrypted()) {
+      NimBLEDevice::startSecurity(connInfo.getConnHandle());
+    }
+  }
+
+  void onAuthenticationComplete(NimBLEConnInfo &connInfo) override {
+    gBleEncrypted = connInfo.isEncrypted();
+    Serial.printf("[BLE] Auth complete (encrypted=%d bonded=%d)\n",
+                  connInfo.isEncrypted() ? 1 : 0,
+                  connInfo.isBonded() ? 1 : 0);
+    if (!connInfo.isEncrypted() && gBleServer) {
+      Serial.println("[BLE] Disconnecting unencrypted peer");
+      gBleServer->disconnect(connInfo.getConnHandle());
+    }
   }
 
   void onDisconnect(NimBLEServer * /*server*/, NimBLEConnInfo & /*connInfo*/, int reason) override {
     gBleConnected = false;
+    gBleEncrypted = false;
     if (millis() >= gIgnoreDisconnectUntilMs) {
       gBleDisconnectedEvent = true;
     }
@@ -692,7 +711,11 @@ class WatchServerCallbacks : public NimBLEServerCallbacks {
 };
 
 class WatchWriteCallbacks : public NimBLECharacteristicCallbacks {
-  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo & /*connInfo*/) override {
+  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo &connInfo) override {
+    if (!connInfo.isEncrypted()) {
+      Serial.println("[BLE] Ignored unencrypted write");
+      return;
+    }
     std::string val = chr->getValue();
     if (val.empty()) return;
     portENTER_CRITICAL(&gRxMux);
@@ -718,6 +741,9 @@ static void initBle() {
   NimBLEDevice::init(DEVICE_NAME);
   NimBLEDevice::setPower(ESP_PWR_LVL_P6);
   NimBLEDevice::setMTU(185);
+  // Require encrypted LE Secure Connections pairing with bonding so spoofed peers cannot inject keys.
+  NimBLEDevice::setSecurityAuth(true, false, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
   gBleServer = NimBLEDevice::createServer();
   gBleServer->setCallbacks(&gServerCallbacks);
@@ -725,11 +751,13 @@ static void initBle() {
   NimBLEService *svc = gBleServer->createService(SVC_UUID);
 
   gNotifyChar = svc->createCharacteristic(
-      NOTIFY_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+      NOTIFY_UUID,
+      NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::NOTIFY);
   gNotifyChar->setValue("READY");
 
   NimBLECharacteristic *writeChar = svc->createCharacteristic(
-      WRITE_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+      WRITE_UUID,
+      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC);
   writeChar->setCallbacks(&gWriteCallbacks);
 
   svc->start();
@@ -770,6 +798,7 @@ static void performBleReset() {
   portEXIT_CRITICAL(&gRxMux);
 
   gBleConnected = false;
+  gBleEncrypted = false;
   gLastBleConnected = false;
   gBleDisconnectedEvent = false;
   gUi.resetProgressPct = 0;
@@ -792,7 +821,7 @@ static void emitGestureEvent(uint8_t buttonId, bool isDouble) {
                            ? (isDouble ? gUi.b1Double : gUi.b1Tap)
                            : (isDouble ? gUi.b2Double : gUi.b2Tap);
 
-  if (gBleConnected && gNotifyChar) {
+  if (gBleConnected && gBleEncrypted && gNotifyChar) {
     gNotifyChar->setValue(reinterpret_cast<const uint8_t *>(payload), strlen(payload));
     bool ok = gNotifyChar->notify();
     char line[36];
@@ -1017,9 +1046,10 @@ void loop() {
   static uint32_t lastBattPollMs = 0;
   uint32_t now = millis();
 
-  if (gBleConnected != gLastBleConnected) {
-    gLastBleConnected = gBleConnected;
-    if (gBleConnected) {
+  bool linkSecureReady = gBleConnected && gBleEncrypted;
+  if (linkSecureReady != gLastBleConnected) {
+    gLastBleConnected = linkSecureReady;
+    if (linkSecureReady) {
       setBleUiState(BLE_UI_CONNECTED);
       setLastEvent("Connected to Mac", 1);
       wakeDisplay(now);

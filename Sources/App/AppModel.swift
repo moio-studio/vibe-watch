@@ -9,11 +9,13 @@ final class AppModel: ObservableObject {
     @Published var language: AppLanguage
     @Published var bindings: Bindings
     static let autoStartKey = "autoStartListening"
+    static let pinnedWatchKey = "trustedWatchUUID"
 
     @Published private(set) var running = false
     @Published private(set) var trusted = false
     @Published private(set) var launchAtLogin = false
     @Published private(set) var launchAtLoginError: String?
+    @Published private(set) var pinnedWatchID: String?
     @Published private(set) var recording = false
     @Published private(set) var watchState: WatchStatus = .idle
     @Published private(set) var batteryPercent: Int?
@@ -32,6 +34,7 @@ final class AppModel: ObservableObject {
     private var nextSend = 0
 
     private lazy var ble = BLEManager(
+        pinnedWatchID: pinnedWatchID,
         onStatus: { [weak self] status in
             self?.watchState = status
             if status == .connected {
@@ -43,6 +46,11 @@ final class AppModel: ObservableObject {
         },
         onBattery: { [weak self] pct in
             self?.batteryPercent = pct
+        },
+        onPinWatch: { [weak self] identifier in
+            guard let self else { return }
+            self.pinnedWatchID = identifier
+            self.defaults?.set(identifier, forKey: Self.pinnedWatchKey)
         }
     )
 
@@ -54,6 +62,7 @@ final class AppModel: ObservableObject {
             storage?.string(forKey: AppLanguage.defaultsKey)
             .flatMap(AppLanguage.init(rawValue:)) ?? .preferred()
         bindings = storage.map(Bindings.load(from:)) ?? Bindings()
+        pinnedWatchID = storage?.string(forKey: Self.pinnedWatchKey)
         if preview {
             watchState = .preview
             batteryPercent = 86
@@ -158,6 +167,13 @@ final class AppModel: ObservableObject {
         defaults?.set(running, forKey: Self.autoStartKey)
         updateConnection()
         event = running ? .listening : .paused
+    }
+
+    func forgetWatch() {
+        pinnedWatchID = nil
+        defaults?.removeObject(forKey: Self.pinnedWatchKey)
+        guard !preview else { return }
+        ble.setPinnedWatchID(nil)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
