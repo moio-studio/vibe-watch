@@ -318,13 +318,17 @@ struct SettingsView: View {
             message =
                 model.connected
                 ? lang.text("已连接，等待按键…", "Connected — waiting for a button press…", ja: "接続済み・ボタン入力を待機中…")
-                : lang.text("正在搜索附近的 Vibe Watch…", "Scanning for nearby Vibe Watch…", ja: "近くの Vibe Watch を検索中…")
+                : lang.text(
+                    "正在搜索 Vibe Watch…（无需在系统蓝牙设置中配对）",
+                    "Scanning for Vibe Watch… (no Bluetooth Settings pairing needed)",
+                    ja: "Vibe Watch を検索中…（Mac の Bluetooth 設定の操作は不要）"
+                )
         } else {
             dotColor = Color(white: 0.36)
             message = lang.text(
-                "开始监听后，此处显示最近一次按键",
-                "Start listening to see live button presses",
-                ja: "開始すると直前の入力をここに表示します"
+                "无需在蓝牙设置中配对 — 点击「开始」即可自动连接",
+                "No Bluetooth Settings needed — press Start to connect",
+                ja: "Mac の Bluetooth 設定は不要です。「開始」で自動接続します"
             )
         }
         return HStack(spacing: 8) {

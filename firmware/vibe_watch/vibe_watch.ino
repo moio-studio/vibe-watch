@@ -675,7 +675,7 @@ static void initBle() {
   adv->start();
 
   setBleUiState(BLE_UI_ADVERTISING);
-  setLastEvent("Adv: Vibe Watch", 0);
+  setLastEvent("Open Mac app", 0);
   Serial.println("[BLE] Advertising as 'Vibe Watch'");
 }
 
@@ -735,7 +735,7 @@ static void emitGestureEvent(uint8_t buttonId, bool isDouble) {
     triggerFlash(buttonId, isDouble, ok ? 0 : 2);
     Serial.printf("[BLE TX] %s (%s)\n", payload, ok ? "ok" : "notify failed");
   } else {
-    setLastEvent("Not connected", 2);
+    setLastEvent("Open Mac app", 2);
     triggerFlash(buttonId, isDouble, 2);
     Serial.printf("[LOCAL] %s (not connected)\n", payload);
   }
@@ -935,10 +935,10 @@ void loop() {
     } else if (gBleDisconnectedEvent) {
       gBleDisconnectedEvent = false;
       setBleUiState(BLE_UI_RECONNECT);
-      setLastEvent("Reconnecting...", 2);
+      setLastEvent("Open Mac app to link", 2);
     } else {
       setBleUiState(BLE_UI_ADVERTISING);
-      setLastEvent("Adv: Vibe Watch", 0);
+      setLastEvent("Open Mac app", 0);
     }
   }
 

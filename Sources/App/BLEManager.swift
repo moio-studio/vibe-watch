@@ -6,6 +6,8 @@ import WatchCore
 /// notifications, and writes shortcut legends / press flashes back to the watch LCD.
 @MainActor
 final class BLEManager: NSObject {
+    static let setupTimeoutSeconds: UInt64 = 10
+
     private let serviceUUID = CBUUID(string: WatchProtocol.serviceUUID)
     private let notifyUUID = CBUUID(string: WatchProtocol.notifyUUID)
     private let writeUUID = CBUUID(string: WatchProtocol.writeUUID)
@@ -13,6 +15,9 @@ final class BLEManager: NSObject {
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var writeCharacteristic: CBCharacteristic?
+    private var notifyReady = false
+    private var setupTimeoutTask: Task<Void, Never>?
+    private var rescanTask: Task<Void, Never>?
     private var pendingLegendLines: [String]?
     private var active = false
 
@@ -42,12 +47,12 @@ final class BLEManager: NSObject {
 
     func stop() {
         active = false
+        cancelTimers()
         central?.stopScan()
         if let peripheral {
             central?.cancelPeripheralConnection(peripheral)
         }
-        peripheral = nil
-        writeCharacteristic = nil
+        resetConnectionState()
         onStatus(.paused)
     }
 
@@ -62,7 +67,8 @@ final class BLEManager: NSObject {
     }
 
     private func sendLinesIfReady(_ lines: [String]) {
-        guard let peripheral, peripheral.state == .connected,
+        guard notifyReady,
+            let peripheral, peripheral.state == .connected,
             let writeChar = writeCharacteristic
         else { return }
         let maxLen = peripheral.maximumWriteValueLength(for: .withoutResponse)
@@ -85,14 +91,58 @@ final class BLEManager: NSObject {
                     options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
             }
         case .poweredOff:
+            cancelTimers()
             onStatus(.bluetoothOff)
         case .unauthorized:
+            cancelTimers()
             onStatus(.bluetoothUnauthorized)
         case .unsupported, .resetting, .unknown:
             onStatus(.connecting)
         @unknown default:
             onStatus(.scanning)
         }
+    }
+
+    private func startSetupTimeout(for target: CBPeripheral) {
+        setupTimeoutTask?.cancel()
+        setupTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.setupTimeoutSeconds * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.active, self.peripheral === target, !self.notifyReady else { return }
+            self.abortAndRescan(target, reason: "setup timeout after \(Self.setupTimeoutSeconds)s")
+        }
+    }
+
+    private func abortAndRescan(_ target: CBPeripheral, reason: String) {
+        watchLog.notice("Aborting Vibe Watch connection (\(reason, privacy: .public)); rescanning")
+        cancelTimers()
+        if self.peripheral === target {
+            resetConnectionState()
+        }
+        central?.cancelPeripheralConnection(target)
+        guard active else {
+            onStatus(.paused)
+            return
+        }
+        onStatus(.scanning)
+        rescanTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.evaluateCentralState()
+        }
+    }
+
+    private func resetConnectionState() {
+        peripheral = nil
+        writeCharacteristic = nil
+        notifyReady = false
+    }
+
+    private func cancelTimers() {
+        setupTimeoutTask?.cancel()
+        setupTimeoutTask = nil
+        rescanTask?.cancel()
+        rescanTask = nil
     }
 }
 
@@ -117,10 +167,15 @@ extension BLEManager: CBCentralManagerDelegate {
             watchLog.notice(
                 "Discovered Vibe Watch: \(peripheral.identifier.uuidString, privacy: .public) localName=\(localName ?? "-", privacy: .public) peripheralName=\(peripheral.name ?? "-", privacy: .public)"
             )
+            self.rescanTask?.cancel()
+            self.rescanTask = nil
             self.peripheral = peripheral
+            self.writeCharacteristic = nil
+            self.notifyReady = false
             peripheral.delegate = self
             central.stopScan()
             self.onStatus(.connecting)
+            self.startSetupTimeout(for: peripheral)
             central.connect(peripheral, options: nil)
         }
     }
@@ -129,12 +184,12 @@ extension BLEManager: CBCentralManagerDelegate {
         _ central: CBCentralManager, didConnect peripheral: CBPeripheral
     ) {
         Task { @MainActor in
-            guard self.active else {
+            guard self.active, self.peripheral === peripheral else {
                 central.cancelPeripheralConnection(peripheral)
                 return
             }
-            watchLog.notice("Connected to Vibe Watch")
-            self.onStatus(.connected)
+            watchLog.notice("Connected to Vibe Watch; discovering GATT services")
+            self.onStatus(.connecting)
             peripheral.discoverServices([self.serviceUUID])
         }
     }
@@ -147,8 +202,9 @@ extension BLEManager: CBCentralManagerDelegate {
         Task { @MainActor in
             watchLog.notice(
                 "Failed to connect to Vibe Watch: \(String(describing: error), privacy: .public)")
-            self.peripheral = nil
-            self.writeCharacteristic = nil
+            guard self.peripheral === peripheral else { return }
+            self.cancelTimers()
+            self.resetConnectionState()
             self.evaluateCentralState()
         }
     }
@@ -161,8 +217,9 @@ extension BLEManager: CBCentralManagerDelegate {
         Task { @MainActor in
             watchLog.notice(
                 "Disconnected from Vibe Watch: \(String(describing: error), privacy: .public)")
-            self.peripheral = nil
-            self.writeCharacteristic = nil
+            guard self.peripheral === peripheral else { return }
+            self.cancelTimers()
+            self.resetConnectionState()
             if self.active {
                 self.evaluateCentralState()
             } else {
@@ -177,11 +234,17 @@ extension BLEManager: CBPeripheralDelegate {
         _ peripheral: CBPeripheral, didDiscoverServices error: Error?
     ) {
         Task { @MainActor in
-            guard error == nil, let services = peripheral.services else { return }
-            for service in services where service.uuid == self.serviceUUID {
-                peripheral.discoverCharacteristics(
-                    [self.notifyUUID, self.writeUUID], for: service)
+            guard self.active, self.peripheral === peripheral else { return }
+            guard error == nil,
+                let service = peripheral.services?.first(where: { $0.uuid == self.serviceUUID })
+            else {
+                self.abortAndRescan(
+                    peripheral,
+                    reason: "service discovery failed: \(String(describing: error))")
+                return
             }
+            peripheral.discoverCharacteristics(
+                [self.notifyUUID, self.writeUUID], for: service)
         }
     }
 
@@ -191,16 +254,51 @@ extension BLEManager: CBPeripheralDelegate {
         error: Error?
     ) {
         Task { @MainActor in
-            guard error == nil, let chars = service.characteristics else { return }
+            guard self.active, self.peripheral === peripheral else { return }
+            guard error == nil, let chars = service.characteristics else {
+                self.abortAndRescan(
+                    peripheral,
+                    reason: "characteristic discovery failed: \(String(describing: error))")
+                return
+            }
+            var foundNotify: CBCharacteristic?
             for char in chars {
                 if char.uuid == self.notifyUUID {
-                    peripheral.setNotifyValue(true, for: char)
+                    foundNotify = char
                 } else if char.uuid == self.writeUUID {
                     self.writeCharacteristic = char
-                    if let lines = self.pendingLegendLines {
-                        self.sendLinesIfReady(lines)
-                    }
                 }
+            }
+            guard let notifyChar = foundNotify else {
+                self.abortAndRescan(peripheral, reason: "notify characteristic missing")
+                return
+            }
+            peripheral.setNotifyValue(true, for: notifyChar)
+        }
+    }
+
+    nonisolated func peripheral(
+        _ peripheral: CBPeripheral,
+        didUpdateNotificationStateFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        Task { @MainActor in
+            guard self.active, self.peripheral === peripheral,
+                characteristic.uuid == self.notifyUUID
+            else { return }
+            guard error == nil, characteristic.isNotifying else {
+                self.abortAndRescan(
+                    peripheral,
+                    reason: "notify enable failed: \(String(describing: error))")
+                return
+            }
+            self.setupTimeoutTask?.cancel()
+            self.setupTimeoutTask = nil
+            self.notifyReady = true
+            watchLog.notice("Vibe Watch ready (notifications enabled)")
+            self.onStatus(.connected)
+            if let lines = self.pendingLegendLines {
+                self.sendLinesIfReady(lines)
             }
         }
     }
