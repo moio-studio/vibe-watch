@@ -6,7 +6,7 @@ Vibe Watch 将 **Waveshare ESP32-C6-Touch-AMOLED-1.8** 变为 macOS 无线低功
 
 ![Vibe Watch 设置界面（简体中文）](docs/images/settings-zh.png)
 
-> **v0.0.1 状态：** macOS 应用（`Vibe Watch.app`）已完成构建、单元测试、`--self-test` 与离线 `--preview` 验证；ESP32-C6 固件已通过 `arduino-cli` 编译检查。实体 ESP32-C6 硬件联调待进一步验证。
+> **实机验证状态：** macOS 应用（`Vibe Watch.app`）已完成构建、单元测试、`--self-test` 与离线 `--preview` 验证。在 **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）实机上，已通过串口日志确认：固件编译、全擦除后烧录、V2 自动识别、屏幕初始化与 BLE 广播启动。**与应用连接、按键发送快捷键、屏幕及触摸观感仍待实机确认。**
 
 ## 功能特点
 
@@ -48,15 +48,43 @@ Vibe Watch 将 **Waveshare ESP32-C6-Touch-AMOLED-1.8** 变为 macOS 无线低功
 
 ## 固件编译与烧录
 
-环境要求：`arduino-cli`、`esp32:esp32` 核心、`GFX Library for Arduino` 与 `NimBLE-Arduino`。
+已验证编译通过的版本组合：
+- `arduino-cli` 与核心 **`esp32:esp32` 4.0.0**
+- 库：**`GFX Library for Arduino` 1.7.0**、**`NimBLE-Arduino` 2.6.1**
+
+> 请先执行 `arduino-cli lib update-index`。若索引过旧，可能会选到旧版本（例如 GFX 1.3.7 和 NimBLE 1.4.1）。
 
 ```bash
+# 更新索引并安装已验证版本
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@4.0.0
+arduino-cli lib update-index
+arduino-cli lib install "GFX Library for Arduino@1.7.0" "NimBLE-Arduino@2.6.1"
+
 # 仅编译检查
 ./firmware/build.sh compile
 
 # 烧录到 ESP32-C6（请替换为实际串口）
 PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
 ```
+
+### 从其他固件切换的步骤
+
+如果开发板此前刷写过其他固件，请按以下顺序切换至 Vibe Watch：
+
+1. **备份现有固件**（请替换为实际串口）：
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 read-flash 0x0 0x1000000 backup-16mb.bin
+   ```
+2. **全片擦除**：
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 erase-flash
+   ```
+3. **烧录 Vibe Watch**：
+   ```bash
+   PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
+   ```
+4. **删除 Mac 上残留的旧蓝牙记录**：打开 **系统设置 → 蓝牙**，若列表中存在旧固件设备，请选择「忽略此设备」。Vibe Watch 无需在系统蓝牙设置中配对，在应用内点击「开始」即可。
 
 ## macOS 应用安装
 

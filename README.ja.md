@@ -6,7 +6,7 @@ Vibe Watch は、**Waveshare ESP32-C6-Touch-AMOLED-1.8** を macOS 向けのワ�
 
 ![Vibe Watch 設定画面（日本語）](docs/images/settings-ja.png)
 
-> **v0.0.1 の状況:** macOS アプリ（`Vibe Watch.app`）のビルド、ユニットテスト、`--self-test`、オフライン `--preview` モードの動作を確認済みです。ESP32-C6 ファームウェアも `arduino-cli` でコンパイル確認済みです。実機の ESP32-C6 を使った結合テストは今後の検証対象です。
+> **実機の確認状況:** macOS アプリ（`Vibe Watch.app`）のビルド、ユニットテスト、`--self-test`、オフライン `--preview` モードを確認済みです。実機の **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）では、コンパイル、全消去後の書き込み、V2 自動判定、画面の初期化、Bluetooth 発信開始まで（シリアルログで）確認済みです。**アプリとの接続、ボタンからのキー送信、画面とタッチの見た目は未確認です。**
 
 ## 主な機能
 
@@ -50,11 +50,19 @@ Vibe Watch は、**Waveshare ESP32-C6-Touch-AMOLED-1.8** を macOS 向けのワ�
 
 ## ファームウェアのビルドと書き込み
 
-必要な環境:
-- `arduino-cli` と `esp32:esp32` コア
-- ライブラリ: `GFX Library for Arduino`（`Arduino_GFX`）、`NimBLE-Arduino`
+コンパイル確認済みの版:
+- `arduino-cli` とコア **`esp32:esp32` 4.0.0**
+- ライブラリ: **`GFX Library for Arduino` 1.7.0**、**`NimBLE-Arduino` 2.6.1**
+
+> 先に `arduino-cli lib update-index` を実行してください。古い一覧のまま入れると、GFX 1.3.7 や NimBLE 1.4.1 など古い版が選ばれることがあります。
 
 ```bash
+# 一覧を更新して確認済みの版をインストール
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@4.0.0
+arduino-cli lib update-index
+arduino-cli lib install "GFX Library for Arduino@1.7.0" "NimBLE-Arduino@2.6.1"
+
 # コンパイルのみ
 ./firmware/build.sh compile
 
@@ -67,6 +75,24 @@ PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
 ```text
 esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB
 ```
+
+### 別のファームウェアから乗り換える手順
+
+以前別のファームウェアを書き込んでいた実機へ Vibe Watch を入れるときは、次の順で作業してください。
+
+1. **今の中身を退避する**（ポート名は環境に合わせて変更）:
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 read-flash 0x0 0x1000000 backup-16mb.bin
+   ```
+2. **全消去する**:
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 erase-flash
+   ```
+3. **Vibe Watch を書き込む**:
+   ```bash
+   PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
+   ```
+4. **Mac に残った古い Bluetooth 登録を削除する**: **システム設定 → Bluetooth** を開き、以前のファームウェアのデバイスが残っていれば「このデバイスの登録を解除」します。なお Vibe Watch の接続に macOS の Bluetooth 設定でのペアリング操作は不要です。
 
 ## macOS アプリの導入
 
