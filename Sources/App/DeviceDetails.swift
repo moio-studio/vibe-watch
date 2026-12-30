@@ -43,7 +43,35 @@ struct DeviceDetails: View {
                     }
                     .controlSize(.small)
                 }
+                if !model.preview {
+                    Toggle(
+                        lang.text("登录时自动打开", "Open at login", ja: "ログイン時に開く"),
+                        isOn: Binding(
+                            get: { model.launchAtLogin },
+                            set: { model.setLaunchAtLogin($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .font(.callout)
+                    if let err = model.launchAtLoginError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(Studio.amber)
+                    }
+                }
             }
+
+            Divider()
+
+            Text(
+                lang.text(
+                    "无需在 Mac 的「蓝牙」设置中配对；只需在本应用点击「开始」。若未连接，同时按住手表两个按键 3 秒可重新广播。",
+                    "No pairing in macOS Bluetooth Settings is required — press Start in this app. If stuck, hold both watch buttons for 3 seconds to restart advertising.",
+                    ja: "Mac の Bluetooth 設定での操作は不要です。このアプリで「開始」を押してください。つながらない場合は時計の両ボタンを 3 秒長押しすると発信をやり直します。"
+                )
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
 
             Divider()
 

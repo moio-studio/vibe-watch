@@ -1,14 +1,19 @@
 import AppKit
 import Combine
 import Foundation
+import ServiceManagement
 import WatchCore
 
 @MainActor
 final class AppModel: ObservableObject {
     @Published var language: AppLanguage
     @Published var bindings: Bindings
+    static let autoStartKey = "autoStartListening"
+
     @Published private(set) var running = false
     @Published private(set) var trusted = false
+    @Published private(set) var launchAtLogin = false
+    @Published private(set) var launchAtLoginError: String?
     @Published private(set) var recording = false
     @Published private(set) var watchState: WatchStatus = .idle
     @Published private(set) var batteryPercent: Int?
@@ -53,7 +58,13 @@ final class AppModel: ObservableObject {
             watchState = .preview
             batteryPercent = 86
         } else {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
             refresh()
+            if defaults != nil && storage?.bool(forKey: Self.autoStartKey) == true && permitted && anyEnabled {
+                running = true
+                event = .listening
+                updateConnection()
+            }
         }
     }
 
@@ -107,6 +118,7 @@ final class AppModel: ObservableObject {
 
     func refresh() {
         guard !preview, !shuttingDown else { return }
+        launchAtLogin = (SMAppService.mainApp.status == .enabled)
         let access = Focus.allowed
         guard access != trusted else { return }
         trusted = access
@@ -143,8 +155,26 @@ final class AppModel: ObservableObject {
             }
         }
         running.toggle()
+        defaults?.set(running, forKey: Self.autoStartKey)
         updateConnection()
         event = running ? .listening : .paused
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        guard !preview else { return }
+        launchAtLoginError = nil
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            launchAtLoginError = error.localizedDescription
+            watchLog.notice("Launch at login update failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func suspend(_ paused: Bool) {

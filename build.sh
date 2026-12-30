@@ -29,7 +29,7 @@ swiftc -target "$target" -O -whole-module-optimization -parse-as-library -defaul
     Sources/App/*.swift \
     -framework AppKit -framework SwiftUI -framework CoreBluetooth \
     -framework ApplicationServices -framework Carbon -framework CoreGraphics \
-    -framework Foundation -framework Combine \
+    -framework Foundation -framework Combine -framework ServiceManagement \
     -o "$exe"
 
 # Sign inside a clean temporary directory so extended attributes never break verification.
