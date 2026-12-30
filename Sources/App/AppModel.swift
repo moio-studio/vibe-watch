@@ -175,6 +175,24 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    func assignPurpose(_ purpose: ActionPurpose, to action: TapAction) {
+        switch bindings.assignOrSwap(purpose.shortcut, to: action) {
+        case .invalid:
+            event = .invalidShortcut
+        case .assigned:
+            save()
+        case .swapped(let other):
+            save()
+            event = .swapped(other)
+        }
+    }
+
+    func applyPreset(_ preset: ActionPreset) {
+        bindings.apply(preset)
+        save()
+        event = .presetApplied(preset)
+    }
+
     func reset() {
         bindings = Bindings()
         save()
@@ -205,7 +223,7 @@ final class AppModel: ObservableObject {
     func syncWatchLegends() {
         guard !preview else { return }
         let lines = WatchProtocol.encodeLegends(
-            bindings, status: watchLegendStatus, labelFor: { $0.lcdLabel })
+            bindings, status: watchLegendStatus, labelFor: { $0.watchLabel })
         ble.syncLegends(lines)
     }
 

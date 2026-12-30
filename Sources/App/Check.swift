@@ -38,6 +38,19 @@ extension MenuApp {
         precondition(Shortcut(53).lcdLabel == "Esc")
         precondition(Shortcut(36).lcdLabel == "Return")
         precondition(Shortcut(6, .maskCommand).lcdLabel == "Cmd+Z")
+        precondition(Shortcut.fnDouble.watchLabel == "Dictate")
+        precondition(Shortcut.fnSingle.watchLabel == "Voice")
+        precondition(Shortcut(36).watchLabel == "Send")
+        precondition(Shortcut(53).watchLabel == "Stop")
+        precondition(Shortcut(6, .maskCommand).watchLabel == "Undo")
+        precondition(Shortcut(48, .maskShift).watchLabel == "Mode")
+        precondition(Shortcut(123).watchLabel == "Back")
+        precondition(Shortcut(124).watchLabel == "Next")
+        precondition(Shortcut(2, [.maskControl, .maskAlternate]).watchLabel == "Ctrl+Opt+D")
+        for purpose in ActionPurpose.allCases {
+            precondition(!purpose.lcdLabel.isEmpty && purpose.lcdLabel.count <= 14)
+            precondition(purpose.lcdLabel.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value <= 0x7E })
+        }
 
         // 5. Balanced Fn & Double-Fn event timing
         var singleEvents: [CGEventType] = []

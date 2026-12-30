@@ -272,8 +272,11 @@ struct WatchMockupView: View {
         let accent = flashThis ? (feedback.flashOk ? Studio.green : Studio.amber) : Studio.blue
         let tapEnabled = model.bindings.enabled(tapAction)
         let dblEnabled = model.bindings.enabled(doubleAction)
-        let tapText = tapEnabled ? model.bindings[tapAction].lcdLabel : "Off"
-        let dblText = dblEnabled ? model.bindings[doubleAction].lcdLabel : "Off"
+        let tapShortcut = model.bindings[tapAction]
+        let dblShortcut = model.bindings[doubleAction]
+        let tapPurpose = ActionPurpose.matching(tapShortcut)
+        let tapText = tapEnabled ? tapShortcut.watchLabel : "Off"
+        let dblText = dblEnabled ? dblShortcut.watchLabel : "Off"
 
         return Button {
             onTapButton(tapAction)
@@ -290,11 +293,20 @@ struct WatchMockupView: View {
                             .foregroundStyle(accent)
                     }
                 }
-                Text(verbatim: tapText)
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(tapEnabled ? Studio.white : Studio.silver.opacity(0.45))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(verbatim: tapText)
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(tapEnabled ? Studio.white : Studio.silver.opacity(0.45))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    if tapEnabled, tapPurpose != nil {
+                        Text(verbatim: tapShortcut.lcdLabel)
+                            .font(.system(size: 7.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Studio.silver.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                }
                 Rectangle()
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 0.6)

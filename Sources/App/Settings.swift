@@ -19,7 +19,8 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             stage
             VStack(spacing: 0) {
-                header.frame(height: 32).padding(.top, 44)
+                header.frame(height: 30).padding(.top, 32)
+                presetBar.padding(.top, 10)
                 VStack(spacing: 0) {
                     ForEach(TapAction.allCases, id: \.self) { action in
                         shortcutRow(action)
@@ -30,11 +31,11 @@ struct SettingsView: View {
                             }
                     }
                 }
-                .padding(.top, 16)
+                .padding(.top, 8)
                 liveFeedbackBar
-                    .padding(.top, 14)
+                    .padding(.top, 10)
                 Spacer(minLength: 0)
-                footer.frame(height: 40).padding(.bottom, 24)
+                footer.frame(height: 40).padding(.bottom, 20)
             }
             .padding(.horizontal, 30)
         }
@@ -133,59 +134,87 @@ struct SettingsView: View {
         }
     }
 
+    private var presetBar: some View {
+        let active = model.bindings.matchingPreset()
+        return HStack(spacing: 6) {
+            Text(lang.text("推荐组合", "Presets", ja: "セット"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Studio.silver.opacity(0.75))
+                .padding(.trailing, 2)
+            ForEach(ActionPreset.allCases) { preset in
+                let selected = active == preset
+                Button {
+                    model.applyPreset(preset)
+                } label: {
+                    Text(preset.title(in: lang))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(selected ? Studio.ink : Studio.white.opacity(0.84))
+                        .padding(.horizontal, 10)
+                        .frame(height: 25)
+                        .background(
+                            selected ? Studio.blue : Color.white.opacity(0.06),
+                            in: .capsule
+                        )
+                        .overlay {
+                            Capsule().stroke(
+                                selected ? Color.clear : Color.white.opacity(0.10),
+                                lineWidth: 0.7
+                            )
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(model.recording)
+                .accessibilityIdentifier("preset." + preset.rawValue)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 28)
+    }
+
     private func shortcutRow(_ action: TapAction) -> some View {
         let on = model.bindings.enabled(action)
         let title = action.title(lang)
         let current = model.bindings[action]
-        let isFnSingle = current == .fnSingle
-        let isFnDouble = current == .fnDouble
+        let matchedPurpose = ActionPurpose.matching(current)
+        let effectHint =
+            on
+            ? (matchedPurpose?.hint(in: lang)
+                ?? lang.text("发送自定义按键", "Sends custom shortcut", ja: "設定したキーを送信します"))
+            : lang.text("已关闭", "Disabled", ja: "オフになっています")
 
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(on ? Studio.white : Studio.silver.opacity(0.6))
-                    Text(verbatim: action.hardwareBadge)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Studio.silver.opacity(0.85))
-                        .padding(.horizontal, 6)
-                        .frame(height: 17)
-                        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 4))
-                }
-                HStack(spacing: 5) {
-                    quickFnChip(
-                        label: "fn",
-                        selected: isFnSingle,
-                        enabled: on && !model.recording
-                    ) {
-                        _ = model.assign(.fnSingle, to: action)
-                    }
-                    quickFnChip(
-                        label: "fn ×2",
-                        selected: isFnDouble,
-                        enabled: on && !model.recording
-                    ) {
-                        _ = model.assign(.fnDouble, to: action)
-                    }
-                    Text(action.hint(lang))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Studio.silver.opacity(0.62))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(on ? Studio.white : Studio.silver.opacity(0.55))
                         .lineLimit(1)
-                        .padding(.leading, 4)
+                    purposeMenu(action, current: current, matched: matchedPurpose, enabled: on && !model.recording)
                 }
+                Text(effectHint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Studio.silver.opacity(on ? 0.72 : 0.45))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
             }
-            Spacer(minLength: 6)
-            ShortcutField(
-                label: action.rawValue,
-                value: current,
-                language: lang,
-                enabled: on,
-                recordingAllowed: !model.recording,
-                onRecording: { model.setRecording($0) },
-                onChange: { model.assign($0, to: action) }
-            )
-            .frame(width: 126, height: 34)
+            Spacer(minLength: 4)
+            VStack(spacing: 2) {
+                ShortcutField(
+                    label: action.rawValue,
+                    value: current,
+                    language: lang,
+                    enabled: on,
+                    recordingAllowed: !model.recording,
+                    onRecording: { model.setRecording($0) },
+                    onChange: { model.assign($0, to: action) }
+                )
+                .frame(width: 112, height: 32)
+                .help(lang.text("自定义（点击录制按键）", "Custom (click to record keys)", ja: "自分で決める（クリックして録画）"))
+                Text(lang.text("自定义", "Custom", ja: "自分で決める"))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Studio.silver.opacity(on ? 0.55 : 0.35))
+                    .lineLimit(1)
+            }
             Toggle(
                 title,
                 isOn: Binding(
@@ -198,7 +227,7 @@ struct SettingsView: View {
             .disabled(model.recording)
             .accessibilityIdentifier("enabled." + action.rawValue)
         }
-        .frame(height: 76)
+        .frame(height: 72)
         .contentShape(Rectangle())
         .onHover { inside in
             if inside {
@@ -209,29 +238,66 @@ struct SettingsView: View {
         }
     }
 
-    private func quickFnChip(
-        label: String,
-        selected: Bool,
-        enabled: Bool,
-        action: @escaping () -> Void
+    private func purposeMenu(
+        _ action: TapAction,
+        current: Shortcut,
+        matched: ActionPurpose?,
+        enabled: Bool
     ) -> some View {
-        Button(action: action) {
-            Text(verbatim: label)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(selected ? Studio.ink : Studio.silver.opacity(enabled ? 0.9 : 0.45))
-                .padding(.horizontal, 7)
-                .frame(height: 18)
-                .background(
-                    selected ? Studio.blue : Color.white.opacity(0.05),
-                    in: .rect(cornerRadius: 4.5)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 4.5)
-                        .stroke(selected ? Color.clear : Color.white.opacity(0.10), lineWidth: 0.7)
+        Menu {
+            ForEach(ActionCategory.allCases, id: \.self) { category in
+                Section(category.title(in: lang)) {
+                    ForEach(ActionPurpose.purposes(in: category)) { purpose in
+                        let owner = model.bindings.owner(of: purpose.shortcut, excluding: action)
+                        let keyText = purpose.shortcut.keycaps(in: lang).joined()
+                        let itemTitle: String = {
+                            let base = "\(purpose.title(in: lang))  (\(keyText))"
+                            if let owner {
+                                return base + lang.text(
+                                    " — 与 \(owner.shortBadge) 互换",
+                                    " — swap with \(owner.shortBadge)",
+                                    ja: " — \(owner.shortBadge) と入れ替え"
+                                )
+                            }
+                            return base
+                        }()
+                        Button {
+                            model.assignPurpose(purpose, to: action)
+                        } label: {
+                            if matched == purpose {
+                                Label(itemTitle, systemImage: "checkmark")
+                            } else {
+                                Text(itemTitle)
+                            }
+                        }
+                    }
                 }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(matched?.title(in: lang) ?? lang.text("自定义按键", "Custom", ja: "自分で決める"))
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Studio.silver.opacity(enabled ? 0.72 : 0.35))
+            }
+            .foregroundStyle(enabled ? Studio.blue : Studio.silver.opacity(0.45))
+            .padding(.horizontal, 8)
+            .frame(height: 21)
+            .background(Color.white.opacity(enabled ? 0.06 : 0.03), in: .rect(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color.white.opacity(enabled ? 0.12 : 0.06), lineWidth: 0.7)
+            }
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .disabled(!enabled)
+        .accessibilityIdentifier("purpose." + action.rawValue)
     }
 
     private var liveFeedbackBar: some View {
