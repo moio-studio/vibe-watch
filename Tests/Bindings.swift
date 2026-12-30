@@ -61,7 +61,65 @@ struct BindingChecks {
         checkSafeFallback(defaults)
         defaults.set("wrong type", forKey: key)
         checkSafeFallback(defaults)
-        print("Bindings passed: 4 gestures, defaults, Fn/Fn x2, chords, toggles, conflicts, persistence, corrupt fallback")
+        // Purpose catalog validation
+        precondition(ActionPurpose.allCases.count == 13)
+        precondition(ActionPurpose.allCases.allSatisfy { $0.shortcut.valid })
+        precondition(Set(ActionPurpose.allCases.map(\.shortcut)).count == ActionPurpose.allCases.count)
+        precondition(ActionPurpose.allCases.allSatisfy {
+            $0.lcdLabel.count <= 14 &&
+                $0.lcdLabel.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value <= 0x7E }
+        })
+
+        // Preset switching (atomic replacement + unique fallback keys on disabled slots)
+        var presetBindings = Bindings()
+        precondition(presetBindings.matchingPreset() == .voiceInput)
+        presetBindings.apply(.aiAgent)
+        precondition(presetBindings.matchingPreset() == .aiAgent)
+        precondition(presetBindings[.button2Double] == ActionPurpose.toggleAIMode.shortcut)
+        presetBindings.apply(.slides)
+        precondition(presetBindings.matchingPreset() == .slides)
+        precondition(presetBindings.enabled(.button1Tap) && presetBindings[.button1Tap] == Shortcut(123))
+        precondition(!presetBindings.enabled(.button1Double))
+        precondition(presetBindings.enabled(.button2Tap) && presetBindings[.button2Tap] == Shortcut(124))
+        precondition(!presetBindings.enabled(.button2Double))
+        let slidesKeys = TapAction.allCases.map { presetBindings[$0] }
+        precondition(Set(slidesKeys).count == 4 && slidesKeys.allSatisfy(\.valid))
+        presetBindings.save(to: defaults)
+        precondition(Bindings.load(from: defaults) == presetBindings)
+        presetBindings.apply(.voiceInput)
+        precondition(presetBindings == Bindings())
+
+        // Swap-on-conflict assignment
+        var swapBindings = Bindings()
+        precondition(swapBindings.assignOrSwap(Shortcut(0), to: .button1Tap) == .invalid)
+        precondition(swapBindings.assignOrSwap(.fnDouble, to: .button1Tap) == .assigned)
+        let swapResult = swapBindings.assignOrSwap(Shortcut(53), to: .button1Tap)
+        precondition(swapResult == .swapped(.button1Double))
+        precondition(swapBindings[.button1Tap] == Shortcut(53))
+        precondition(swapBindings[.button1Double] == .fnDouble)
+        precondition(swapBindings.assignOrSwap(ActionPurpose.interruptTerminal.shortcut, to: .button2Double) == .assigned)
+        precondition(swapBindings[.button2Double] == Shortcut(8, .maskControl))
+        // Recover Esc back onto button1Double by swapping again
+        precondition(swapBindings.assignOrSwap(ActionPurpose.stopEscape.shortcut, to: .button1Double) == .swapped(.button1Tap))
+        precondition(swapBindings[.button1Double] == Shortcut(53))
+
+        // Legacy bindings.v1 payload loads unchanged
+        let legacyJSON = #"""
+        {
+          "button1Tap":    {"enabled": true,  "shortcut": {"key": 63, "modifiers": 0, "doubleTap": true}},
+          "button1Double": {"enabled": true,  "shortcut": {"key": 53, "modifiers": 0}},
+          "button2Tap":    {"enabled": false, "shortcut": {"key": 36, "modifiers": 0}},
+          "button2Double": {"enabled": true,  "shortcut": {"key": 6,  "modifiers": 1048576}}
+        }
+        """#
+        defaults.set(Data(legacyJSON.utf8), forKey: key)
+        let legacyLoaded = Bindings.load(from: defaults)
+        precondition(legacyLoaded[.button1Tap] == .fnDouble && legacyLoaded.enabled(.button1Tap))
+        precondition(legacyLoaded[.button1Double] == Shortcut(53) && legacyLoaded.enabled(.button1Double))
+        precondition(legacyLoaded[.button2Tap] == Shortcut(36) && !legacyLoaded.enabled(.button2Tap))
+        precondition(legacyLoaded[.button2Double] == Shortcut(6, .maskCommand) && legacyLoaded.enabled(.button2Double))
+
+        print("Bindings passed: 4 gestures, defaults, purposes, presets, swap, Fn/Fn x2, chords, toggles, conflicts, legacy v1 load, persistence, corrupt fallback")
     }
 
     static func checkSafeFallback(_ defaults: UserDefaults) {

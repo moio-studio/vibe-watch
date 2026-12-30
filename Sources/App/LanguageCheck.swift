@@ -19,6 +19,24 @@ extension MenuApp {
             precondition(!en.isEmpty && !ja.isEmpty && !zh.isEmpty)
             precondition(en != ja && en != zh)
         }
-        print("PASS language detection and all 3-language status/action strings")
+        for category in ActionCategory.allCases {
+            for lang in AppLanguage.allCases {
+                precondition(!category.title(in: lang).isEmpty)
+            }
+        }
+        for purpose in ActionPurpose.allCases {
+            for lang in AppLanguage.allCases {
+                precondition(!purpose.title(in: lang).isEmpty)
+                precondition(!purpose.hint(in: lang).isEmpty)
+            }
+        }
+        for preset in ActionPreset.allCases {
+            let en = preset.title(in: .english)
+            let ja = preset.title(in: .japanese)
+            let zh = preset.title(in: .chinese)
+            precondition(!en.isEmpty && !ja.isEmpty && !zh.isEmpty)
+            precondition(en != ja && en != zh)
+        }
+        print("PASS language detection and all 3-language status/action/purpose/preset strings")
     }
 }
