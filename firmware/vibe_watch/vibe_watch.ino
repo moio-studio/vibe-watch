@@ -50,6 +50,11 @@ static constexpr uint32_t PMU_POLL_MS       = 25;
 static constexpr uint32_t BATT_POLL_MS      = 15000;
 static constexpr uint32_t FLASH_HOLD_MS     = 360;
 static constexpr uint32_t TOUCH_COOLDOWN_MS = 280;
+static constexpr uint32_t DISPLAY_DIM_MS    = 30000;   // 30s idle -> dim
+static constexpr uint32_t DISPLAY_OFF_MS    = 120000;  // 2min idle -> sleep off
+static constexpr uint8_t  BRIGHTNESS_ACTIVE = 220;
+static constexpr uint8_t  BRIGHTNESS_DIM    = 48;
+static constexpr uint8_t  BRIGHTNESS_OFF    = 0;
 
 // AXP2101 INTEN2 (0x41) / INTSTS2 (0x49) PWRON IRQ bitmasks (Write-1-to-Clear)
 static constexpr uint8_t AXP_IRQ2_PKEY_POS   = 0x01;  // Bit 0: PWRON rising edge (released)
@@ -100,10 +105,18 @@ enum BleUiState {
   BLE_UI_RECONNECT   = 2,  // Amber: disconnected -> auto re-advertising
 };
 
+enum DisplayPowerState {
+  DISPLAY_ACTIVE = 0,
+  DISPLAY_DIM    = 1,
+  DISPLAY_OFF    = 2,
+};
+
 static BoardVariant gVariant = VARIANT_V1_SH8601_FT3168;
 static uint8_t gTouchAddr = 0;
 static bool gHasPmu = false;
 static int gBatteryPercent = -1;
+static DisplayPowerState gDisplayState = DISPLAY_ACTIVE;
+static uint32_t gLastActivityMs = 0;
 
 static Arduino_DataBus *gBus = nullptr;
 static Arduino_SH8601 *gSh8601 = nullptr;
@@ -317,6 +330,56 @@ static void setPanelBrightness(uint8_t level) {
   }
 }
 
+static void setPanelPower(bool on) {
+  if (gVariant == VARIANT_V2_CO5300_CST820 && gCo5300) {
+    if (on) gCo5300->displayOn();
+    else gCo5300->displayOff();
+  } else if (gSh8601) {
+    if (on) gSh8601->displayOn();
+    else gSh8601->displayOff();
+  }
+}
+
+static void wakeDisplay(uint32_t now) {
+  gLastActivityMs = now;
+  if (gDisplayState == DISPLAY_ACTIVE) return;
+  bool wasOff = (gDisplayState == DISPLAY_OFF);
+  gDisplayState = DISPLAY_ACTIVE;
+  if (wasOff) {
+    setPanelPower(true);
+    gDirtyHeader = true;
+    gDirtyCard1 = true;
+    gDirtyCard2 = true;
+    gDirtyFooter = true;
+    Serial.println("[LCD] Display wake");
+  }
+  setPanelBrightness(BRIGHTNESS_ACTIVE);
+}
+
+static void updateDisplayPower(uint32_t now) {
+  if (!gGfx) return;
+  if (gDualHolding) {
+    wakeDisplay(now);
+    return;
+  }
+  uint32_t idle = now - gLastActivityMs;
+  if (idle >= DISPLAY_OFF_MS && gDisplayState != DISPLAY_OFF) {
+    gDisplayState = DISPLAY_OFF;
+    setPanelBrightness(BRIGHTNESS_OFF);
+    setPanelPower(false);
+    Serial.println("[LCD] Display off (idle)");
+  } else if (idle >= DISPLAY_DIM_MS && gDisplayState == DISPLAY_ACTIVE) {
+    gDisplayState = DISPLAY_DIM;
+    setPanelBrightness(BRIGHTNESS_DIM);
+    Serial.println("[LCD] Display dimmed (idle)");
+  }
+}
+
+static bool isDoubleEnabled(uint8_t buttonId) {
+  const char *dbl = (buttonId == 1) ? gUi.b1Double : gUi.b2Double;
+  return strcmp(dbl, "Off") != 0;
+}
+
 static void initDisplayAndTouch() {
   if (i2cProbe(I2C_ADDR_CST820)) {
     gVariant = VARIANT_V2_CO5300_CST820;
@@ -351,7 +414,9 @@ static void initDisplayAndTouch() {
     return;
   }
   gGfx->fillScreen(C_BG);
-  setPanelBrightness(220);
+  setPanelBrightness(BRIGHTNESS_ACTIVE);
+  gDisplayState = DISPLAY_ACTIVE;
+  gLastActivityMs = millis();
 
   gCardCanvas = new Arduino_Canvas(CARD_W, CARD_H, gGfx, CARD_X, 0);
   if (gCardCanvas) gCardCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
@@ -592,6 +657,7 @@ static void drawFooter() {
 }
 
 static void renderIfDirty() {
+  if (gDisplayState == DISPLAY_OFF) return;
   if (gUi.flashBtn != 0 && millis() >= gUi.flashUntilMs) {
     int prev = gUi.flashBtn;
     gUi.flashBtn = 0;
@@ -712,6 +778,7 @@ static void performBleReset() {
   setLastEvent("BLE Reset -> Advertising", 1);
   gDirtyCard1 = true;
   gDirtyCard2 = true;
+  wakeDisplay(millis());
 
   NimBLEDevice::startAdvertising();
   Serial.println("[BLE] Bonds cleared; advertising restarted as 'Vibe Watch'");
@@ -739,6 +806,8 @@ static void emitGestureEvent(uint8_t buttonId, bool isDouble) {
     triggerFlash(buttonId, isDouble, 2);
     Serial.printf("[LOCAL] %s (not connected)\n", payload);
   }
+  // Wake display after sending BLE notification so waking from sleep adds zero key latency.
+  wakeDisplay(millis());
 }
 
 static void applyWriteLine(const char *line) {
@@ -749,12 +818,14 @@ static void applyWriteLine(const char *line) {
     gDirtyCard1 = true;
   } else if (strncmp(line, "B1D=", 4) == 0) {
     copyTrimmed(gUi.b1Double, sizeof(gUi.b1Double), line + 4);
+    if (!isDoubleEnabled(1)) gBtn1Tap.cancel();
     gDirtyCard1 = true;
   } else if (strncmp(line, "B2T=", 4) == 0) {
     copyTrimmed(gUi.b2Tap, sizeof(gUi.b2Tap), line + 4);
     gDirtyCard2 = true;
   } else if (strncmp(line, "B2D=", 4) == 0) {
     copyTrimmed(gUi.b2Double, sizeof(gUi.b2Double), line + 4);
+    if (!isDoubleEnabled(2)) gBtn2Tap.cancel();
     gDirtyCard2 = true;
   } else if (strncmp(line, "ST=", 3) == 0) {
     // Keep status badge color-coded to real BLE state unless connected
@@ -774,6 +845,7 @@ static void applyWriteLine(const char *line) {
                isOk ? "OK" : "skip", btn, isDouble ? "x2" : "");
       setLastEvent(msg, isOk ? 1 : 2);
       triggerFlash(btn, isDouble, isOk ? 1 : 2);
+      wakeDisplay(millis());
     }
   }
 }
@@ -827,8 +899,13 @@ static void pollBootButton(uint32_t now) {
     } else if (!raw && gBootHeld) {
       gBootHeld = false;
       if (!gSuppressUntilBothReleased && !gPwrHeld && (now - pressedAtMs < MAX_TAP_HOLD_MS)) {
-        uint8_t ev = gBtn1Tap.feedTap(now);
-        if (ev == 2) emitGestureEvent(1, true);
+        if (!isDoubleEnabled(1)) {
+          gBtn1Tap.cancel();
+          emitGestureEvent(1, false);
+        } else {
+          uint8_t ev = gBtn1Tap.feedTap(now);
+          if (ev == 2) emitGestureEvent(1, true);
+        }
       }
     }
   }
@@ -885,12 +962,25 @@ static void pollTouchButtons(uint32_t now) {
       (now - lastTouchEmitMs >= TOUCH_COOLDOWN_MS)) {
     touchDown = true;
     lastTouchEmitMs = now;
-    if (ty >= CARD1_Y && ty <= CARD1_Y + CARD_H) {
-      uint8_t ev = gBtn1Tap.feedTap(now);
-      if (ev == 2) emitGestureEvent(1, true);
+    if (gDisplayState == DISPLAY_OFF) {
+      // Tap wakes the screen without triggering accidental gestures; physical buttons always fire on 1st press.
+      wakeDisplay(now);
+    } else if (ty >= CARD1_Y && ty <= CARD1_Y + CARD_H) {
+      if (!isDoubleEnabled(1)) {
+        gBtn1Tap.cancel();
+        emitGestureEvent(1, false);
+      } else {
+        uint8_t ev = gBtn1Tap.feedTap(now);
+        if (ev == 2) emitGestureEvent(1, true);
+      }
     } else if (ty >= CARD2_Y && ty <= CARD2_Y + CARD_H) {
-      uint8_t ev = gBtn2Tap.feedTap(now);
-      if (ev == 2) emitGestureEvent(2, true);
+      if (!isDoubleEnabled(2)) {
+        gBtn2Tap.cancel();
+        emitGestureEvent(2, false);
+      } else {
+        uint8_t ev = gBtn2Tap.feedTap(now);
+        if (ev == 2) emitGestureEvent(2, true);
+      }
     }
   } else if (!pressed) {
     touchDown = false;
@@ -932,13 +1022,16 @@ void loop() {
     if (gBleConnected) {
       setBleUiState(BLE_UI_CONNECTED);
       setLastEvent("Connected to Mac", 1);
+      wakeDisplay(now);
     } else if (gBleDisconnectedEvent) {
       gBleDisconnectedEvent = false;
       setBleUiState(BLE_UI_RECONNECT);
       setLastEvent("Open Mac app to link", 2);
+      wakeDisplay(now);
     } else {
       setBleUiState(BLE_UI_ADVERTISING);
       setLastEvent("Open Mac app", 0);
+      wakeDisplay(now);
     }
   }
 
@@ -948,8 +1041,13 @@ void loop() {
   if (now - lastPmuPollMs >= PMU_POLL_MS) {
     lastPmuPollMs = now;
     if (pollPwrButton(now) && !gSuppressUntilBothReleased && !gBootHeld) {
-      uint8_t ev = gBtn2Tap.feedTap(now);
-      if (ev == 2) emitGestureEvent(2, true);
+      if (!isDoubleEnabled(2)) {
+        gBtn2Tap.cancel();
+        emitGestureEvent(2, false);
+      } else {
+        uint8_t ev = gBtn2Tap.feedTap(now);
+        if (ev == 2) emitGestureEvent(2, true);
+      }
     }
   }
 
@@ -966,6 +1064,7 @@ void loop() {
     refreshBattery(true);
   }
 
+  updateDisplayPower(now);
   renderIfDirty();
   delay(8);
 }
