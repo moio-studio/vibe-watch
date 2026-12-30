@@ -51,8 +51,12 @@ struct DeviceDetails: View {
                     lang.text("辅助功能", "Accessibility", ja: "アクセシビリティ"),
                     granted: model.trusted
                 )
-                if !model.preview && !model.trusted {
-                    Button(lang.text("请求辅助功能权限…", "Allow Accessibility…", ja: "アクセシビリティを許可…")) {
+                permission(
+                    lang.text("按键发送 (PostEvent)", "Key sending (PostEvent)", ja: "キー送信権限 (PostEvent)"),
+                    granted: model.postEventAllowed
+                )
+                if !model.preview && !model.permitted {
+                    Button(lang.text("请求权限…", "Allow access…", ja: "権限を許可…")) {
                         model.requestAccess()
                     }
                     .controlSize(.small)
@@ -92,16 +96,16 @@ struct DeviceDetails: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(
                     lang.text(
-                        "升级或覆盖 ad-hoc 签名版本后，若快捷键失效，请在「系统设置 → 隐私与安全性 → 辅助功能」中先用（-）删除 Vibe Watch，再用（+）重新添加。",
-                        "After updating an ad-hoc signed build, if shortcuts stop working, open System Settings → Privacy & Security → Accessibility, remove Vibe Watch with (-), then re-add it with (+).",
-                        ja: "アドホック署名版を更新したあとに動作しない場合は、「システム設定 → プライバシーとセキュリティ → アクセシビリティ」で Vibe Watch を（-）で削除し、（+）で追加し直してください。"
+                        "升级或覆盖 ad-hoc 签名版本后，若按键未触发快捷键，请在「系统设置 → 隐私与安全性 → 辅助功能」（以及如有显示的「输入监控」）中先用（-）删除 Vibe Watch，再用（+）重新添加。仅物理按键（BOOT / PWR）触发操作。",
+                        "After updating an ad-hoc signed build, if shortcuts stop firing, open System Settings → Privacy & Security → Accessibility (and Input Monitoring if listed), remove Vibe Watch with (-), then re-add it with (+). Physical buttons only (BOOT / PWR).",
+                        ja: "アドホック署名版を更新したあとにキーが入力されない場合は、「システム設定 → プライバシーとセキュリティ → アクセシビリティ」（および表示があれば「入力監視」）で Vibe Watch を（-）で削除し、（+）で追加し直してください。反応するのは物理ボタン（BOOT / PWR）のみです。"
                     )
                 )
                 Text(
                     lang.text(
-                        "v0.2.0 说明：macOS 应用构建、测试与固件编译已通过；V2 实机已确认写入与广播启动，连接、按键与画面观感待验证。",
-                        "v0.2.0 status: macOS app and firmware compile cleanly; V2 flash/boot/advertising confirmed, while connection, key sending, and visuals remain unverified.",
-                        ja: "v0.2.0 状況：アプリとファームのビルド確認済み。V2 実機は書き込み・発信開始まで確認済みで、接続・キー送信・画面とタッチは未確認です。"
+                        "v0.2.1 说明：已移除屏幕触摸按键替代（仅响应物理按键 BOOT/PWR），并强化了 PostEvent 权限检测与按键发送诊断日志。",
+                        "v0.2.1 status: Touchscreen button fallback removed (physical BOOT/PWR only); PostEvent permission checks and key-send diagnostics added.",
+                        ja: "v0.2.1 状況：液晶タッチのボタン代用を廃止（物理ボタン BOOT/PWR のみ反応）。PostEvent 権限チェックとキー送信診断ログを強化しました。"
                     )
                 )
             }

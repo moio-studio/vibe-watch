@@ -6,7 +6,7 @@ Vibe Watch は、**Waveshare ESP32-C6-Touch-AMOLED-1.8** を macOS 向けのワ�
 
 ![Vibe Watch 設定画面（日本語）](docs/images/settings-ja.png)
 
-> **実機の確認状況:** macOS アプリ（`Vibe Watch.app`）のビルド、ユニットテスト、`--self-test`、オフライン `--preview` モードを確認済みです。実機の **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）では、コンパイル、全消去後の書き込み、V2 自動判定、画面の初期化、Bluetooth 発信開始まで（シリアルログで）確認済みです。**アプリとの接続、ボタンからのキー送信、画面とタッチの見た目は未確認です。**
+> **実機の確認状況:** macOS アプリ（`Vibe Watch.app`）のビルド、ユニットテスト、`--self-test`、オフライン `--preview` モードを確認済みです。実機の **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）では、コンパイル、全消去後の書き込み、V2 自動判定、画面の初期化、Bluetooth 発信開始まで（シリアルログで）確認済みです。**アプリとの接続、ボタンからのキー送信、画面の見た目は未確認です。** 反応するのは物理ボタン（`BOOT` / `PWR`）のみで、液晶タッチによるボタン代用は無効化されています（タッチコントローラの I2C アドレスは V1/V2 画面判定のみに使用）。
 
 ## 主な機能
 

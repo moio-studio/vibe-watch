@@ -6,7 +6,7 @@ Vibe Watch 将 **Waveshare ESP32-C6-Touch-AMOLED-1.8** 变为 macOS 无线低功
 
 ![Vibe Watch 设置界面（简体中文）](docs/images/settings-zh.png)
 
-> **实机验证状态：** macOS 应用（`Vibe Watch.app`）已完成构建、单元测试、`--self-test` 与离线 `--preview` 验证。在 **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）实机上，已通过串口日志确认：固件编译、全擦除后烧录、V2 自动识别、屏幕初始化与 BLE 广播启动。**与应用连接、按键发送快捷键、屏幕及触摸观感仍待实机确认。**
+> **实机验证状态：** macOS 应用（`Vibe Watch.app`）已完成构建、单元测试、`--self-test` 与离线 `--preview` 验证。在 **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2**（CO5300 + CST820）实机上，已通过串口日志确认：固件编译、全擦除后烧录、V2 自动识别、屏幕初始化与 BLE 广播启动。**与应用连接、按键发送快捷键、屏幕观感仍待实机确认。** 仅物理按键（`BOOT` / `PWR`）触发操作，已移除屏幕触摸按键替代（触摸芯片 I2C 地址仅用于识别 V1/V2 屏幕）。
 
 ## 功能特点
 

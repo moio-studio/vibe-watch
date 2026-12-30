@@ -146,14 +146,46 @@ struct Focus {
         return interactions.allSatisfy { age($0) > elapsed }
     }
 
+    static func permissionSatisfied(axTrusted: Bool, postEventAllowed: Bool) -> Bool {
+        axTrusted && postEventAllowed
+    }
+
+    static var axTrusted: Bool {
+        #if VW_SDK_27_3 || (SWIFT_PACKAGE && compiler(>=6.4.4))
+            if #available(macOS 27.3, *) {
+                let scope = kAXTrustedCheckOptionTargetBundleIdentifier as String
+                return AXIsProcessTrustedWithOptions(
+                    [scope: kAXTrustedCheckTargetAllApplications] as CFDictionary)
+            }
+        #endif
+        return AXIsProcessTrusted()
+    }
+
+    static var postEventAllowed: Bool {
+        CGPreflightPostEventAccess()
+    }
+
+    /// Require BOTH Accessibility trust and CGEvent posting access so the app never
+    /// reports "Mac OK" while macOS silently drops synthetic keystrokes.
     static var allowed: Bool {
-        AXIsProcessTrusted() || CGPreflightPostEventAccess()
+        permissionSatisfied(axTrusted: axTrusted, postEventAllowed: postEventAllowed)
     }
 
     static func request() {
-        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let options: [String: Any] = [prompt: true]
-        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        if !axTrusted {
+            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            var options: [String: Any] = [prompt: true]
+            #if VW_SDK_27_3 || (SWIFT_PACKAGE && compiler(>=6.4.4))
+                if #available(macOS 27.3, *) {
+                    options[kAXTrustedCheckOptionTargetBundleIdentifier as String] =
+                        kAXTrustedCheckTargetAllApplications
+                }
+            #endif
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        }
+        if !postEventAllowed {
+            _ = CGRequestPostEventAccess()
+        }
     }
 
     static func modifiersPermit(
@@ -182,7 +214,9 @@ struct Focus {
         -> (focus: Focus?, reason: FocusBlockReason)
     {
         guard allowed else {
-            watchLog.notice("Shortcut blocked: accessibility denied")
+            watchLog.notice(
+                "Shortcut blocked: access denied (ax=\(axTrusted, privacy: .public), postEvent=\(postEventAllowed, privacy: .public))"
+            )
             return (nil, .accessDenied)
         }
         guard !IsSecureEventInputEnabled() else {
@@ -204,7 +238,9 @@ struct Focus {
             hardware: hardware,
             age: { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) })
         guard permitted else {
-            watchLog.notice("Shortcut blocked: modifier held")
+            watchLog.notice(
+                "Shortcut blocked: modifier held (combined=0x\(String(combined.rawValue, radix: 16), privacy: .public), hid=0x\(String(hardware.rawValue, radix: 16), privacy: .public), forFn=\(forFn, privacy: .public), postEvent=\(postEventAllowed, privacy: .public))"
+            )
             return (nil, .modifierHeld)
         }
         let stamp = activity()
@@ -267,22 +303,70 @@ struct Focus {
     }
 
     func send(_ shortcut: Shortcut) -> Bool {
+        sendWithReason(shortcut) == .none
+    }
+
+    func sendWithReason(_ shortcut: Shortcut) -> FocusBlockReason {
         let isFn = shortcut.isFn
-        guard let end = Self.current(forFn: isFn),
-            pid == end.pid, inputStamp == end.inputStamp
-        else { return false }
+        let recheck = Self.locate(forFn: isFn)
+        guard let end = recheck.focus else {
+            watchLog.notice(
+                "Send aborted during recheck: \(String(describing: recheck.reason), privacy: .public)"
+            )
+            return recheck.reason
+        }
+        guard pid == end.pid, inputStamp == end.inputStamp else {
+            watchLog.notice("Send aborted: focus or input changed before emit")
+            return .concurrentInput
+        }
+        guard Self.postEventAllowed else {
+            watchLog.notice("Send aborted: CGPreflightPostEventAccess is false")
+            return .accessDenied
+        }
         let isolate =
             isFn
             && !CGEventSource.flagsState(.combinedSessionState).intersection(Shortcut.mask).isEmpty
         let sequence = Self.events(for: shortcut, isolate: isolate)
-        guard !sequence.isEmpty, Self.activity() == inputStamp,
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-            !IsSecureEventInputEnabled()
-        else { return false }
-        Self.post(sequence, for: shortcut, emit: { $0.post(tap: .cghidEventTap) }) { delay, step in
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: step)
+        if isolate { watchLog.notice("Isolated standalone Fn") }
+        guard !sequence.isEmpty else {
+            watchLog.notice("Send aborted: failed to build CGEvent sequence")
+            return .noFocus
         }
-        return true
+        guard Self.activity() == inputStamp else {
+            watchLog.notice("Send aborted: concurrent input after event build")
+            return .concurrentInput
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            watchLog.notice("Send aborted: frontmost app changed")
+            return .noFocus
+        }
+        guard !IsSecureEventInputEnabled() else {
+            watchLog.notice("Send aborted: secure input enabled")
+            return .secureInput
+        }
+        Self.post(sequence, for: shortcut, emit: { $0.post(tap: .cghidEventTap) }) { delay, step in
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+                step()
+                if shortcut.isDoubleFn && delay == 148 {
+                    watchLog.notice("Double Fn sequence completed")
+                } else if shortcut == .fnSingle && delay == 24 {
+                    watchLog.notice("Fn up posted")
+                }
+            }
+            if delay == 24 || delay == 28 {
+                if shortcut.isDoubleFn {
+                    watchLog.notice("Double Fn sequence started")
+                } else {
+                    watchLog.notice("Fn down posted")
+                }
+            }
+        }
+        if !isFn {
+            watchLog.notice(
+                "Chord posted: key=\(shortcut.key, privacy: .public) mods=\(shortcut.modifiers, privacy: .public) strokes=\(sequence.count, privacy: .public)"
+            )
+        }
+        return .none
     }
 }
 

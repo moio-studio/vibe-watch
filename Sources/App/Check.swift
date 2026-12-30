@@ -31,6 +31,24 @@ extension MenuApp {
         precondition(!model.lastSent)
         model.reset()
         precondition(model.bindings == Bindings())
+        precondition(!model.permitted)
+
+        // 3b. Both Accessibility and PostEvent must be granted to prevent silent CGEvent drops
+        precondition(Focus.permissionSatisfied(axTrusted: true, postEventAllowed: true))
+        precondition(!Focus.permissionSatisfied(axTrusted: true, postEventAllowed: false))
+        precondition(!Focus.permissionSatisfied(axTrusted: false, postEventAllowed: true))
+        precondition(!Focus.permissionSatisfied(axTrusted: false, postEventAllowed: false))
+
+        // 3c. Verify CGEvent payloads built for Fn and Return chords
+        let fnEvents = Focus.events(for: .fnDouble)
+        precondition(fnEvents.count == 4)
+        precondition(fnEvents[0].type == .flagsChanged && fnEvents[0].getIntegerValueField(.keyboardEventKeycode) == 63)
+        precondition(fnEvents[0].flags.contains(.maskSecondaryFn))
+        precondition(!fnEvents[1].flags.contains(.maskSecondaryFn))
+        let retEvents = Focus.events(for: Shortcut(36))
+        precondition(retEvents.count == 2)
+        precondition(retEvents[0].type == .keyDown && retEvents[0].getIntegerValueField(.keyboardEventKeycode) == 36)
+        precondition(retEvents[1].type == .keyUp && retEvents[1].getIntegerValueField(.keyboardEventKeycode) == 36)
 
         // 4. ASCII-safe LCD label check
         precondition(Shortcut.fnSingle.lcdLabel == "fn")

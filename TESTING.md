@@ -61,5 +61,5 @@ Once a **Waveshare ESP32-C6-Touch-AMOLED-1.8** is connected:
 9. Confirm both the watch LCD and Mac live feedback bar flash confirmation on send (`Mac OK`) and skip (`Mac skip`) when Vibe Watch itself or a password field is focused.
 10. Temporarily stop listening / close the Mac app and confirm the watch header switches to **amber (`RETRY`)** with `Reconnecting...`.
 11. Hold **both `BOOT` + `PWR` together for 3 seconds** (release right after confirmation, before AXP2101 ~6s power-off): confirm the `Hold 3s: Reset BLE` progress bar fills, no accidental shortcut fires, and the watch resets to **blue (`ADV`)** with `BLE Reset -> Advertising`.
-12. Test touchscreen card taps as a fallback for `B1:1` / `B2:1`.
+12. Confirm tapping the touchscreen does **not** trigger `B1:1` / `B2:1` (physical `BOOT` / `PWR` buttons only).
 13. Disconnect/reconnect power on the watch and verify automatic BLE reconnection and legend re-sync.

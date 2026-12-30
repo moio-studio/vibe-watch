@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var running = false
     @Published private(set) var trusted = false
+    @Published private(set) var postEventAllowed = false
     @Published private(set) var launchAtLogin = false
     @Published private(set) var launchAtLoginError: String?
     @Published private(set) var pinnedWatchID: String?
@@ -81,7 +82,7 @@ final class AppModel: ObservableObject {
     var lastEventText: String { event.text(in: language) }
     var connected: Bool { watchState == .connected }
     var anyEnabled: Bool { TapAction.allCases.contains(where: bindings.enabled) }
-    var permitted: Bool { trusted }
+    var permitted: Bool { Focus.permissionSatisfied(axTrusted: trusted, postEventAllowed: postEventAllowed) }
 
     private var active: Bool {
         running && !preview && !shuttingDown && !sleeping && !recording && permitted
@@ -128,10 +129,12 @@ final class AppModel: ObservableObject {
     func refresh() {
         guard !preview, !shuttingDown else { return }
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        let access = Focus.allowed
-        guard access != trusted else { return }
-        trusted = access
-        if !access {
+        let ax = Focus.axTrusted
+        let post = Focus.postEventAllowed
+        guard ax != trusted || post != postEventAllowed else { return }
+        trusted = ax
+        postEventAllowed = post
+        if !permitted {
             running = false
             updateConnection()
         }
@@ -307,13 +310,13 @@ final class AppModel: ObservableObject {
             return
         }
         let hit = Focus.locate(since: now, forFn: key.isFn)
-        guard let focus = hit.focus, focus.send(key) else {
-            let reason: FocusBlockReason = hit.focus != nil ? .concurrentInput : hit.reason
-            didDetect(action, sent: false, outcome: .skipped(reason))
+        let sendReason: FocusBlockReason = hit.focus?.sendWithReason(key) ?? hit.reason
+        guard sendReason == .none else {
+            didDetect(action, sent: false, outcome: .skipped(sendReason))
             event = .inputChanged
             ble.sendFlash(action, sent: false)
             watchLog.notice(
-                "Gesture \(action.rawValue, privacy: .public) skipped: \(String(describing: reason), privacy: .public)"
+                "Gesture \(action.rawValue, privacy: .public) skipped: \(String(describing: sendReason), privacy: .public)"
             )
             return
         }

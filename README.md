@@ -6,7 +6,7 @@ Vibe Watch turns a **Waveshare ESP32-C6-Touch-AMOLED-1.8** into a wireless Bluet
 
 ![Vibe Watch Settings (English)](docs/images/settings-en.png)
 
-> **Hardware verification status:** The macOS app (`Vibe Watch.app`) builds cleanly, passes unit and `--self-test` checks, and includes an interactive `--preview` mode. On a physical **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2** (CO5300 + CST820), firmware compile, flash after full erase, V2 auto-detection, display initialization, and BLE advertising start have been confirmed via serial log. **App connection, key sending from watch buttons, and on-screen/touch visuals are still unverified.**
+> **Hardware verification status:** The macOS app (`Vibe Watch.app`) builds cleanly, passes unit and `--self-test` checks, and includes an interactive `--preview` mode. On a physical **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2** (CO5300 + CST820), firmware compile, flash after full erase, V2 auto-detection, display initialization, and BLE advertising start have been confirmed via serial log. **App connection, key sending from watch buttons, and on-screen visuals are still unverified.** Only physical buttons (`BOOT` / `PWR`) trigger actions; touchscreen button fallback has been removed (the touch controller I2C address is probed only to detect V1 vs V2 display panels).
 
 ## Features
 

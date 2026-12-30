@@ -1,5 +1,5 @@
 /*
- * Vibe Watch v0.2.0 — ESP32-C6 BLE Shortcut Remote Firmware
+ * Vibe Watch v0.2.1 — ESP32-C6 BLE Shortcut Remote Firmware
  * Target board: Waveshare ESP32-C6-Touch-AMOLED-1.8 (368x448 QSPI AMOLED)
  *
  * Features:
@@ -17,7 +17,7 @@
  *  - Live 1-line last-event log on AMOLED ("Sent: BTN1 (fn x2)", "Not connected",
  *    "Mac OK: BTN1", "Mac skip: BTN1")
  *  - Cleanly debounced single-tap & double-tap detection for both buttons
- *  - Capacitive touchscreen fallback buttons (tap top card = B1, tap bottom card = B2)
+ *  - Physical buttons only (BOOT + PWR); touch chip I2C probe is used solely for V1/V2 display auto-detection
  */
 
 #include <Arduino.h>
@@ -49,7 +49,6 @@ static constexpr uint32_t PWR_STUCK_MAX_MS  = 12000;
 static constexpr uint32_t PMU_POLL_MS       = 25;
 static constexpr uint32_t BATT_POLL_MS      = 15000;
 static constexpr uint32_t FLASH_HOLD_MS     = 360;
-static constexpr uint32_t TOUCH_COOLDOWN_MS = 280;
 static constexpr uint32_t DISPLAY_DIM_MS    = 30000;   // 30s idle -> dim
 static constexpr uint32_t DISPLAY_OFF_MS    = 120000;  // 2min idle -> sleep off
 static constexpr uint8_t  BRIGHTNESS_ACTIVE = 220;
@@ -112,7 +111,6 @@ enum DisplayPowerState {
 };
 
 static BoardVariant gVariant = VARIANT_V1_SH8601_FT3168;
-static uint8_t gTouchAddr = 0;
 static bool gHasPmu = false;
 static int gBatteryPercent = -1;
 static DisplayPowerState gDisplayState = DISPLAY_ACTIVE;
@@ -321,7 +319,7 @@ static void refreshBattery(bool notifyBle) {
 }
 
 // ============================================================================
-// AMOLED Display & Touch Driver
+// AMOLED Display Driver
 // ============================================================================
 static void setPanelBrightness(uint8_t level) {
   if (gVariant == VARIANT_V2_CO5300_CST820 && gCo5300) {
@@ -381,20 +379,17 @@ static bool isDoubleEnabled(uint8_t buttonId) {
   return strcmp(dbl, "Off") != 0;
 }
 
-static void initDisplayAndTouch() {
+static void initDisplay() {
+  // Probe touch controller I2C address solely to auto-detect display panel revision (V1 vs V2).
   if (i2cProbe(I2C_ADDR_CST820)) {
     gVariant = VARIANT_V2_CO5300_CST820;
-    gTouchAddr = I2C_ADDR_CST820;
-    Serial.println("[BOARD] Detected V2: CO5300 AMOLED + CST820 Touch (0x15)");
+    Serial.println("[BOARD] Detected V2: CO5300 AMOLED (CST820 @ 0x15)");
   } else if (i2cProbe(I2C_ADDR_FT3168)) {
     gVariant = VARIANT_V1_SH8601_FT3168;
-    gTouchAddr = I2C_ADDR_FT3168;
-    i2cWriteReg(I2C_ADDR_FT3168, 0xA5, 0x01);
-    Serial.println("[BOARD] Detected V1: SH8601 AMOLED + FT3168 Touch (0x38)");
+    Serial.println("[BOARD] Detected V1: SH8601 AMOLED (FT3168 @ 0x38)");
   } else {
     gVariant = VARIANT_V1_SH8601_FT3168;
-    gTouchAddr = 0;
-    Serial.println("[BOARD] Touch chip not detected; defaulting to V1 SH8601");
+    Serial.println("[BOARD] Board variant probe not found; defaulting to V1 SH8601");
   }
 
   gBus = new Arduino_ESP32QSPI(
@@ -425,17 +420,6 @@ static void initDisplayAndTouch() {
   if (gBarCanvas) gBarCanvas->begin(GFX_SKIP_OUTPUT_BEGIN);
 
   Serial.println("[LCD] QSPI AMOLED initialized (368x448)");
-}
-
-static bool readTouchPoint(int16_t &x, int16_t &y) {
-  if (gTouchAddr == 0) return false;
-  uint8_t buf[5] = {0};
-  if (!i2cReadReg(gTouchAddr, 0x02, buf, sizeof(buf))) return false;
-  uint8_t fingers = buf[0] & 0x0F;
-  if (fingers == 0 || fingers > 2) return false;
-  x = static_cast<int16_t>(((buf[1] & 0x0F) << 8) | buf[2]);
-  y = static_cast<int16_t>(((buf[3] & 0x0F) << 8) | buf[4]);
-  return (x >= 0 && x < LCD_WIDTH && y >= 0 && y < LCD_HEIGHT);
 }
 
 // ============================================================================
@@ -909,7 +893,7 @@ static void processRxQueue() {
 }
 
 // ============================================================================
-// Physical & Touch Input Polling
+// Physical Button Input Polling
 // ============================================================================
 static void pollBootButton(uint32_t now) {
   static bool lastRaw = false;
@@ -981,41 +965,6 @@ static void updateDualButtonReset(uint32_t now) {
   }
 }
 
-static void pollTouchButtons(uint32_t now) {
-  static bool touchDown = false;
-  static uint32_t lastTouchEmitMs = 0;
-  int16_t tx = 0, ty = 0;
-
-  bool pressed = readTouchPoint(tx, ty);
-  if (pressed && !touchDown && !gSuppressUntilBothReleased &&
-      (now - lastTouchEmitMs >= TOUCH_COOLDOWN_MS)) {
-    touchDown = true;
-    lastTouchEmitMs = now;
-    if (gDisplayState == DISPLAY_OFF) {
-      // Tap wakes the screen without triggering accidental gestures; physical buttons always fire on 1st press.
-      wakeDisplay(now);
-    } else if (ty >= CARD1_Y && ty <= CARD1_Y + CARD_H) {
-      if (!isDoubleEnabled(1)) {
-        gBtn1Tap.cancel();
-        emitGestureEvent(1, false);
-      } else {
-        uint8_t ev = gBtn1Tap.feedTap(now);
-        if (ev == 2) emitGestureEvent(1, true);
-      }
-    } else if (ty >= CARD2_Y && ty <= CARD2_Y + CARD_H) {
-      if (!isDoubleEnabled(2)) {
-        gBtn2Tap.cancel();
-        emitGestureEvent(2, false);
-      } else {
-        uint8_t ev = gBtn2Tap.feedTap(now);
-        if (ev == 2) emitGestureEvent(2, true);
-      }
-    }
-  } else if (!pressed) {
-    touchDown = false;
-  }
-}
-
 // ============================================================================
 // Setup & Loop
 // ============================================================================
@@ -1025,7 +974,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("=== Vibe Watch v0.2.0 (ESP32-C6 BLE Shortcut Remote) ===");
+  Serial.println("=== Vibe Watch v0.2.1 (ESP32-C6 BLE Shortcut Remote) ===");
 
   pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
   Wire.begin(IIC_SDA, IIC_SCL);
@@ -1033,7 +982,7 @@ void setup() {
 
   initExpanderAndResetPanel();
   initPmu();
-  initDisplayAndTouch();
+  initDisplay();
   renderIfDirty();
   initBle();
   renderIfDirty();
@@ -1082,7 +1031,6 @@ void loop() {
   }
 
   updateDualButtonReset(now);
-  pollTouchButtons(now);
 
   if (!gSuppressUntilBothReleased) {
     if (gBtn1Tap.tick(now) == 1) emitGestureEvent(1, false);
