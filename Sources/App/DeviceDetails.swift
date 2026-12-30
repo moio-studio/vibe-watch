@@ -27,6 +27,20 @@ struct DeviceDetails: View {
                 if let battery = model.batteryPercent {
                     line(lang.text("电量", "Battery", ja: "バッテリー"), "\(battery)%")
                 }
+                if let pinned = model.pinnedWatchID {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(lang.text("已绑定设备", "Paired watch", ja: "接続先 ID"))
+                            .frame(width: 100, alignment: .leading)
+                        Text(String(pinned.prefix(8)) + "…")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Button(lang.text("解除绑定", "Forget", ja: "記憶を解除")) {
+                            model.forgetWatch()
+                        }
+                        .controlSize(.mini)
+                    }
+                }
             }
             .font(.callout)
 
