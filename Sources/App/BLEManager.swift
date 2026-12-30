@@ -111,11 +111,12 @@ extension BLEManager: CBCentralManagerDelegate {
     ) {
         Task { @MainActor in
             guard self.active, self.peripheral == nil else { return }
-            let name =
-                (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
-                ?? peripheral.name ?? ""
-            guard name.isEmpty || name == WatchProtocol.advertisedName else { return }
-            watchLog.notice("Discovered Vibe Watch: \(peripheral.identifier.uuidString, privacy: .public)")
+            // The scan is already filtered by service UUID. Do not filter by name:
+            // macOS may keep a stale cached peripheral.name from a previous firmware.
+            let localName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+            watchLog.notice(
+                "Discovered Vibe Watch: \(peripheral.identifier.uuidString, privacy: .public) localName=\(localName ?? "-", privacy: .public) peripheralName=\(peripheral.name ?? "-", privacy: .public)"
+            )
             self.peripheral = peripheral
             peripheral.delegate = self
             central.stopScan()
@@ -144,6 +145,8 @@ extension BLEManager: CBCentralManagerDelegate {
         error: Error?
     ) {
         Task { @MainActor in
+            watchLog.notice(
+                "Failed to connect to Vibe Watch: \(String(describing: error), privacy: .public)")
             self.peripheral = nil
             self.writeCharacteristic = nil
             self.evaluateCentralState()
@@ -156,7 +159,8 @@ extension BLEManager: CBCentralManagerDelegate {
         error: Error?
     ) {
         Task { @MainActor in
-            watchLog.notice("Disconnected from Vibe Watch")
+            watchLog.notice(
+                "Disconnected from Vibe Watch: \(String(describing: error), privacy: .public)")
             self.peripheral = nil
             self.writeCharacteristic = nil
             if self.active {
