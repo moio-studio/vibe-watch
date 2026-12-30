@@ -107,9 +107,9 @@ struct DeviceDetails: View {
                 )
                 Text(
                     lang.text(
-                        "v0.2.2 说明：已移除焦点/输入栏/修饰键/并发输入拦截（仅需按键发送权限），UI 常显版本号，手表屏幕改为无闪烁局部刷新。",
-                        "v0.2.2 status: Focus/input/modifier/concurrent blocks removed (PostEvent permission only), app version always shown, watch LCD uses flicker-free partial updates.",
-                        ja: "v0.2.2 状況：フォーカス・入力欄・修飾キー・同時入力による送信ブロックを解除（PostEvent 権限のみ確認）。アプリに版番号を常時表示し、時計画面を部分描画に変更しました。"
+                        "v0.2.3 说明：已修复按下按键后因 millis 无符号下溢导致屏幕立即熄灭的缺陷，并将 CO5300 局部高亮改为偶数对齐矩形及正确 SLPOUT→DISPON 唤醒顺序。",
+                        "v0.2.3 status: Fixed instant LCD off bug from millis() unsigned underflow; CO5300 partial indicator uses even-aligned fillRect and SLPOUT→DISPON wake order.",
+                        ja: "v0.2.3 状況：ボタン押下直後に millis() のアンダーフローで画面が即消灯する不具合を修正。CO5300 局所バーの偶数 fillRect 化と SLPOUT→DISPON 復帰順に対応しました。"
                     )
                 )
             }

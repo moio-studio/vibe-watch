@@ -1,5 +1,5 @@
 /*
- * Vibe Watch v0.2.2 — ESP32-C6 BLE Shortcut Remote Firmware
+ * Vibe Watch v0.2.3 — ESP32-C6 BLE Shortcut Remote Firmware
  * Target board: Waveshare ESP32-C6-Touch-AMOLED-1.8 (368x448 QSPI AMOLED)
  *
  * Features:
@@ -338,8 +338,14 @@ static void setPanelBrightness(uint8_t level) {
 
 static void setPanelPower(bool on) {
   if (gVariant == VARIANT_V2_CO5300_CST820 && gCo5300) {
-    if (on) gCo5300->displayOn();
-    else gCo5300->displayOff();
+    if (on && gBus) {
+      // Send SLPOUT -> delay -> DISPON explicitly: GFX CO5300::displayOn() reverses this order.
+      gBus->sendCommand(CO5300_C_SLPOUT);
+      delay(CO5300_SLPOUT_DELAY);
+      gBus->sendCommand(CO5300_C_DISPON);
+    } else {
+      gCo5300->displayOff();
+    }
   } else if (gSh8601) {
     if (on) gSh8601->displayOn();
     else gSh8601->displayOff();
@@ -370,7 +376,9 @@ static void updateDisplayPower(uint32_t now) {
     wakeDisplay(now);
     return;
   }
-  uint32_t idle = now - gLastActivityMs;
+  int32_t diff = static_cast<int32_t>(now - gLastActivityMs);
+  if (diff <= 0) return;
+  uint32_t idle = static_cast<uint32_t>(diff);
   if (idle >= DISPLAY_OFF_MS && gDisplayState != DISPLAY_OFF) {
     gDisplayState = DISPLAY_OFF;
     setPanelBrightness(BRIGHTNESS_OFF);
@@ -451,10 +459,10 @@ static void copyTrimmed(char *dst, size_t dstSize, const char *src, size_t maxCh
 static void drawSlotAccent(int buttonId, bool isDouble, uint16_t color) {
   if (!gGfx || (buttonId != 1 && buttonId != 2)) return;
   int16_t cardY = (buttonId == 1) ? CARD1_Y : CARD2_Y;
-  // All coordinates and sizes are even for CO5300 QSPI alignment (6 x 34 px = 408 bytes).
+  // Strictly even coordinates and sizes for CO5300 QSPI alignment (6 x 34 px = 408 bytes).
   int16_t x = CARD_X + 14;
   int16_t y = cardY + (isDouble ? 108 : 54);
-  gGfx->fillRoundRect(x, y, 6, 34, 2, color);
+  gGfx->fillRect(x, y, 6, 34, color);
 }
 
 static uint16_t flashAccentColor(int tone) {
@@ -559,7 +567,7 @@ static void drawHeader() {
 
 static void drawLegendRow(int16_t rowY, const char *badge, const char *label, uint16_t barColor) {
   // Small left accent bar (updated partially on press without redrawing the whole card)
-  gCardCanvas->fillRoundRect(14, rowY + 6, 6, 34, 2, barColor);
+  gCardCanvas->fillRect(14, rowY + 6, 6, 34, barColor);
   // Crisp 1x / 2x pill badge
   gCardCanvas->fillRoundRect(28, rowY + 10, 42, 26, 6, C_BORDER);
   gCardCanvas->setTextSize(2);
@@ -1008,7 +1016,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("=== Vibe Watch v0.2.2 (ESP32-C6 BLE Shortcut Remote) ===");
+  Serial.println("=== Vibe Watch v0.2.3 (ESP32-C6 BLE Shortcut Remote) ===");
 
   pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
   Wire.begin(IIC_SDA, IIC_SCL);
@@ -1076,7 +1084,7 @@ void loop() {
     refreshBattery(true);
   }
 
-  updateDisplayPower(now);
+  updateDisplayPower(millis());
   renderIfDirty();
   delay(8);
 }
