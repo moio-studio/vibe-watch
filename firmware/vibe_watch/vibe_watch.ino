@@ -1,5 +1,5 @@
 /*
- * Vibe Watch v0.2.1 — ESP32-C6 BLE Shortcut Remote Firmware
+ * Vibe Watch v0.2.2 — ESP32-C6 BLE Shortcut Remote Firmware
  * Target board: Waveshare ESP32-C6-Touch-AMOLED-1.8 (368x448 QSPI AMOLED)
  *
  * Features:
@@ -115,6 +115,13 @@ static bool gHasPmu = false;
 static int gBatteryPercent = -1;
 static DisplayPowerState gDisplayState = DISPLAY_ACTIVE;
 static uint32_t gLastActivityMs = 0;
+static int gLastDrawnBleState = -1;
+static int gLastDrawnBattery = -999;
+static char gLastDrawnFooter[FOOTER_MAX + 1] = "";
+static int gLastDrawnFooterTone = -1;
+static uint8_t gLastDrawnResetPct = 0;
+static int gActiveBarBtn = 0;
+static bool gActiveBarDouble = false;
 
 static Arduino_DataBus *gBus = nullptr;
 static Arduino_SH8601 *gSh8601 = nullptr;
@@ -346,6 +353,8 @@ static void wakeDisplay(uint32_t now) {
   gDisplayState = DISPLAY_ACTIVE;
   if (wasOff) {
     setPanelPower(true);
+    gLastDrawnBleState = -1;
+    gLastDrawnFooter[0] = '\0';
     gDirtyHeader = true;
     gDirtyCard1 = true;
     gDirtyCard2 = true;
@@ -439,8 +448,26 @@ static void copyTrimmed(char *dst, size_t dstSize, const char *src, size_t maxCh
   dst[i] = '\0';
 }
 
+static void drawSlotAccent(int buttonId, bool isDouble, uint16_t color) {
+  if (!gGfx || (buttonId != 1 && buttonId != 2)) return;
+  int16_t cardY = (buttonId == 1) ? CARD1_Y : CARD2_Y;
+  // All coordinates and sizes are even for CO5300 QSPI alignment (6 x 34 px = 408 bytes).
+  int16_t x = CARD_X + 14;
+  int16_t y = cardY + (isDouble ? 108 : 54);
+  gGfx->fillRoundRect(x, y, 6, 34, 2, color);
+}
+
+static uint16_t flashAccentColor(int tone) {
+  if (tone == 1) return C_GREEN;
+  if (tone == 2) return C_AMBER;
+  return C_BLUE;
+}
+
 static void setLastEvent(const char *msg, int tone) {
-  copyTrimmed(gUi.lastEvent, sizeof(gUi.lastEvent), msg, FOOTER_MAX);
+  char next[FOOTER_MAX + 1];
+  copyTrimmed(next, sizeof(next), msg, FOOTER_MAX);
+  if (strcmp(gUi.lastEvent, next) == 0 && gUi.lastTone == tone) return;
+  copyTrimmed(gUi.lastEvent, sizeof(gUi.lastEvent), next, FOOTER_MAX);
   gUi.lastTone = tone;
   gDirtyFooter = true;
 }
@@ -458,17 +485,24 @@ static void setBleUiState(BleUiState state) {
       copyTrimmed(gUi.status, sizeof(gUi.status), "RETRY");
       break;
   }
-  gDirtyHeader = true;
+  if (static_cast<int>(state) != gLastDrawnBleState) {
+    gDirtyHeader = true;
+  }
 }
 
 static void triggerFlash(int buttonId, bool isDouble, int tone) {
+  if (gActiveBarBtn != 0 && (gActiveBarBtn != buttonId || gActiveBarDouble != isDouble)) {
+    drawSlotAccent(gActiveBarBtn, gActiveBarDouble, C_BORDER);
+  }
   gUi.flashBtn = buttonId;
   gUi.flashDouble = isDouble ? 1 : 0;
   gUi.flashTone = tone;
   gUi.flashUntilMs = millis() + FLASH_HOLD_MS;
-  if (buttonId == 1) gDirtyCard1 = true;
-  if (buttonId == 2) gDirtyCard2 = true;
-  gDirtyFooter = true;
+  gActiveBarBtn = buttonId;
+  gActiveBarDouble = isDouble;
+  if (gDisplayState != DISPLAY_OFF) {
+    drawSlotAccent(buttonId, isDouble, flashAccentColor(tone));
+  }
 }
 
 static void drawHeader() {
@@ -515,79 +549,60 @@ static void drawHeader() {
   gBarCanvas->setCursor(pillX + 9, 22);
   gBarCanvas->print(pillText);
 
-  // Crisp colored accent rule along header bottom
   gBarCanvas->drawFastHLine(20, 52, LCD_WIDTH - 40, stateColor);
   gBarCanvas->drawFastHLine(20, 53, LCD_WIDTH - 40, stateColor);
   gGfx->draw16bitRGBBitmap(0, 0, gBarCanvas->getFramebuffer(), LCD_WIDTH, BAR_H);
+  gLastDrawnBleState = static_cast<int>(gBleUiState);
+  gLastDrawnBattery = gBatteryPercent;
   gDirtyHeader = false;
+}
+
+static void drawLegendRow(int16_t rowY, const char *badge, const char *label, uint16_t barColor) {
+  // Small left accent bar (updated partially on press without redrawing the whole card)
+  gCardCanvas->fillRoundRect(14, rowY + 6, 6, 34, 2, barColor);
+  // Crisp 1x / 2x pill badge
+  gCardCanvas->fillRoundRect(28, rowY + 10, 42, 26, 6, C_BORDER);
+  gCardCanvas->setTextSize(2);
+  gCardCanvas->setTextColor(C_WHITE);
+  gCardCanvas->setCursor(37, rowY + 16);
+  gCardCanvas->print(badge);
+
+  const char *text = (label && label[0] != '\0') ? label : "Off";
+  bool isOff = (strcmp(text, "Off") == 0);
+  uint8_t scale = (strlen(text) <= 11) ? 3 : 2;
+  int16_t ty = (scale == 3) ? (rowY + 12) : (rowY + 16);
+  gCardCanvas->setTextSize(scale);
+  gCardCanvas->setTextColor(isOff ? C_DIM : C_WHITE);
+  gCardCanvas->setCursor(82, ty);
+  gCardCanvas->print(text);
 }
 
 static void drawButtonCard(int buttonId, int16_t yPos, const char *hwLabel,
                            const char *tapLegend, const char *dblLegend) {
   if (!gGfx || !gCardCanvas) return;
-  bool flashing = (gUi.flashBtn == buttonId) && (millis() < gUi.flashUntilMs);
-  uint16_t bg = C_CARD;
-  uint16_t border = C_BORDER;
-  uint16_t accent = C_BLUE;
-  if (flashing) {
-    if (gUi.flashTone == 1) {
-      bg = C_CARD_OK;
-      border = C_GREEN;
-      accent = C_GREEN;
-    } else if (gUi.flashTone == 2) {
-      bg = C_CARD_SKIP;
-      border = C_AMBER;
-      accent = C_AMBER;
-    } else {
-      bg = C_CARD_FLASH;
-      border = C_BLUE;
-      accent = C_BLUE;
-    }
-  }
 
   gCardCanvas->fillScreen(C_BG);
-  gCardCanvas->fillRoundRect(0, 0, CARD_W, CARD_H, CARD_RADIUS, bg);
-  gCardCanvas->drawRoundRect(0, 0, CARD_W, CARD_H, CARD_RADIUS, border);
-  if (flashing) {
-    gCardCanvas->drawRoundRect(1, 1, CARD_W - 2, CARD_H - 2, CARD_RADIUS - 1, border);
-  }
+  gCardCanvas->fillRoundRect(0, 0, CARD_W, CARD_H, CARD_RADIUS, C_CARD);
+  gCardCanvas->drawRoundRect(0, 0, CARD_W, CARD_H, CARD_RADIUS, C_BORDER);
 
-  // Top label row
+  // Header: clearly identifies physical button
   gCardCanvas->setTextSize(2);
-  gCardCanvas->setTextColor(flashing ? accent : C_SILVER);
-  gCardCanvas->setCursor(22, 18);
-  gCardCanvas->printf("BTN %d  /  %s", buttonId, hwLabel);
+  gCardCanvas->setTextColor(C_SILVER);
+  gCardCanvas->setCursor(20, 14);
+  gCardCanvas->printf("BTN %d  (%s)", buttonId, hwLabel);
+  gCardCanvas->drawFastHLine(16, 40, CARD_W - 32, C_BORDER);
 
-  if (flashing) {
-    const char *tag = gUi.flashDouble ? "2x TAP" : "TAP";
-    gCardCanvas->setTextColor(accent);
-    int16_t tagW = static_cast<int16_t>(strlen(tag)) * 12;
-    gCardCanvas->setCursor(CARD_W - 22 - tagW, 18);
-    gCardCanvas->print(tag);
-  }
+  uint16_t tapBar = (gActiveBarBtn == buttonId && !gActiveBarDouble && millis() < gUi.flashUntilMs)
+                        ? flashAccentColor(gUi.flashTone)
+                        : C_BORDER;
+  uint16_t dblBar = (gActiveBarBtn == buttonId && gActiveBarDouble && millis() < gUi.flashUntilMs)
+                        ? flashAccentColor(gUi.flashTone)
+                        : C_BORDER;
 
-  // Primary Tap legend
-  const char *primaryText = (tapLegend[0] != '\0') ? tapLegend : "Off";
-  uint8_t tapScale = (strlen(primaryText) <= 8) ? 4 : 3;
-  gCardCanvas->setTextSize(tapScale);
-  gCardCanvas->setTextColor(strcmp(primaryText, "Off") == 0 ? C_DIM : C_WHITE);
-  int16_t py = (tapScale == 4) ? 58 : 62;
-  gCardCanvas->setCursor(22, py);
-  gCardCanvas->print(primaryText);
-
-  // Subtle divider
-  gCardCanvas->drawFastHLine(22, 108, CARD_W - 44, C_BORDER);
-
-  // Secondary Double-Tap legend
-  const char *dblText = (dblLegend[0] != '\0') ? dblLegend : "Off";
-  gCardCanvas->setTextSize(2);
-  gCardCanvas->setTextColor(C_DIM);
-  gCardCanvas->setCursor(22, 121);
-  gCardCanvas->print("2x:");
-  gCardCanvas->setTextColor(
-      (flashing && gUi.flashDouble) ? accent : (strcmp(dblText, "Off") == 0 ? C_DIM : C_SILVER));
-  gCardCanvas->setCursor(66, 121);
-  gCardCanvas->print(dblText);
+  // Equal, unmistakable rows for 1x press and 2x press
+  drawLegendRow(48, "1x", tapLegend, tapBar);
+  gCardCanvas->drawFastHLine(28, 98, CARD_W - 48, C_BORDER);
+  drawLegendRow(102, "2x", dblLegend, dblBar);
 
   gGfx->draw16bitRGBBitmap(CARD_X, yPos, gCardCanvas->getFramebuffer(), CARD_W, CARD_H);
   if (buttonId == 1) gDirtyCard1 = false;
@@ -596,11 +611,16 @@ static void drawButtonCard(int buttonId, int16_t yPos, const char *hwLabel,
 
 static void drawFooter() {
   if (!gGfx || !gBarCanvas) return;
+  if (gUi.resetProgressPct == 0 && gLastDrawnResetPct == 0 &&
+      strcmp(gLastDrawnFooter, gUi.lastEvent) == 0 && gLastDrawnFooterTone == gUi.lastTone) {
+    gDirtyFooter = false;
+    return;
+  }
+
   gBarCanvas->fillScreen(C_BG);
   gBarCanvas->drawFastHLine(20, 4, LCD_WIDTH - 40, C_BORDER);
 
   if (gUi.resetProgressPct > 0) {
-    // Visual dual-button hold progress bar for BLE reset
     gBarCanvas->setTextSize(2);
     gBarCanvas->setTextColor(C_AMBER);
     gBarCanvas->setCursor(22, 12);
@@ -617,7 +637,6 @@ static void drawFooter() {
                                 gUi.resetProgressPct >= 95 ? C_GREEN : C_AMBER);
     }
   } else {
-    // Live 1-line last-event log
     uint16_t dot = C_BLUE;
     uint16_t textCol = C_SILVER;
     if (gUi.lastTone == 1) {
@@ -638,17 +657,19 @@ static void drawFooter() {
   }
 
   gGfx->draw16bitRGBBitmap(0, LCD_HEIGHT - BAR_H, gBarCanvas->getFramebuffer(), LCD_WIDTH, BAR_H);
+  copyTrimmed(gLastDrawnFooter, sizeof(gLastDrawnFooter), gUi.lastEvent, FOOTER_MAX);
+  gLastDrawnFooterTone = gUi.lastTone;
+  gLastDrawnResetPct = gUi.resetProgressPct;
   gDirtyFooter = false;
 }
 
 static void renderIfDirty() {
   if (gDisplayState == DISPLAY_OFF) return;
   if (gUi.flashBtn != 0 && millis() >= gUi.flashUntilMs) {
-    int prev = gUi.flashBtn;
+    // Clear ONLY the tiny 6x34 accent bar — never redraw the full card!
+    drawSlotAccent(gActiveBarBtn, gActiveBarDouble, C_BORDER);
     gUi.flashBtn = 0;
-    if (prev == 1) gDirtyCard1 = true;
-    if (prev == 2) gDirtyCard2 = true;
-    gDirtyFooter = true;
+    gActiveBarBtn = 0;
   }
   if (gDirtyHeader) drawHeader();
   if (gDirtyCard1) drawButtonCard(1, CARD1_Y, "BOOT", gUi.b1Tap, gUi.b1Double);
@@ -826,20 +847,33 @@ static void emitGestureEvent(uint8_t buttonId, bool isDouble) {
 static void applyWriteLine(const char *line) {
   if (!line || line[0] == '\0') return;
 
+  char nextVal[20];
   if (strncmp(line, "B1T=", 4) == 0) {
-    copyTrimmed(gUi.b1Tap, sizeof(gUi.b1Tap), line + 4);
-    gDirtyCard1 = true;
+    copyTrimmed(nextVal, sizeof(nextVal), line + 4);
+    if (strcmp(gUi.b1Tap, nextVal) != 0) {
+      copyTrimmed(gUi.b1Tap, sizeof(gUi.b1Tap), nextVal);
+      gDirtyCard1 = true;
+    }
   } else if (strncmp(line, "B1D=", 4) == 0) {
-    copyTrimmed(gUi.b1Double, sizeof(gUi.b1Double), line + 4);
+    copyTrimmed(nextVal, sizeof(nextVal), line + 4);
+    if (strcmp(gUi.b1Double, nextVal) != 0) {
+      copyTrimmed(gUi.b1Double, sizeof(gUi.b1Double), nextVal);
+      gDirtyCard1 = true;
+    }
     if (!isDoubleEnabled(1)) gBtn1Tap.cancel();
-    gDirtyCard1 = true;
   } else if (strncmp(line, "B2T=", 4) == 0) {
-    copyTrimmed(gUi.b2Tap, sizeof(gUi.b2Tap), line + 4);
-    gDirtyCard2 = true;
+    copyTrimmed(nextVal, sizeof(nextVal), line + 4);
+    if (strcmp(gUi.b2Tap, nextVal) != 0) {
+      copyTrimmed(gUi.b2Tap, sizeof(gUi.b2Tap), nextVal);
+      gDirtyCard2 = true;
+    }
   } else if (strncmp(line, "B2D=", 4) == 0) {
-    copyTrimmed(gUi.b2Double, sizeof(gUi.b2Double), line + 4);
+    copyTrimmed(nextVal, sizeof(nextVal), line + 4);
+    if (strcmp(gUi.b2Double, nextVal) != 0) {
+      copyTrimmed(gUi.b2Double, sizeof(gUi.b2Double), nextVal);
+      gDirtyCard2 = true;
+    }
     if (!isDoubleEnabled(2)) gBtn2Tap.cancel();
-    gDirtyCard2 = true;
   } else if (strncmp(line, "ST=", 3) == 0) {
     // Keep status badge color-coded to real BLE state unless connected
     if (gBleConnected) {
@@ -974,7 +1008,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("=== Vibe Watch v0.2.1 (ESP32-C6 BLE Shortcut Remote) ===");
+  Serial.println("=== Vibe Watch v0.2.2 (ESP32-C6 BLE Shortcut Remote) ===");
 
   pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
   Wire.begin(IIC_SDA, IIC_SCL);

@@ -80,7 +80,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? "applewatch"
             : (model.connected ? "applewatch.radiowaves.left.and.right" : "applewatch")
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Vibe Watch")
-        item.button?.toolTip = "Vibe Watch\n" + model.watchStatusText
+        item.button?.toolTip = "Vibe Watch \(AppModel.appVersion)\n" + model.watchStatusText
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -90,7 +90,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         let lang = model.language
-        row("Vibe Watch")
+        row("Vibe Watch \(AppModel.appVersion)")
         row(lang.text("手表状态", "Watch", ja: "Watch") + "    " + model.watchStatusText)
         menu.addItem(.separator())
         for action in TapAction.allCases {

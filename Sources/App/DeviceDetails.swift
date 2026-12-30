@@ -11,6 +11,10 @@ struct DeviceDetails: View {
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 7) {
+                line(
+                    lang.text("版本", "Version", ja: "バージョン"),
+                    "\(AppModel.appVersion) (build \(AppModel.appBuild))"
+                )
                 line(lang.text("BLE 状态", "BLE status", ja: "BLE 状態"), model.watchStatusText)
                 line(
                     lang.text("目标设备", "Target device", ja: "対象デバイス"),
@@ -103,9 +107,9 @@ struct DeviceDetails: View {
                 )
                 Text(
                     lang.text(
-                        "v0.2.1 说明：已移除屏幕触摸按键替代（仅响应物理按键 BOOT/PWR），并强化了 PostEvent 权限检测与按键发送诊断日志。",
-                        "v0.2.1 status: Touchscreen button fallback removed (physical BOOT/PWR only); PostEvent permission checks and key-send diagnostics added.",
-                        ja: "v0.2.1 状況：液晶タッチのボタン代用を廃止（物理ボタン BOOT/PWR のみ反応）。PostEvent 権限チェックとキー送信診断ログを強化しました。"
+                        "v0.2.2 说明：已移除焦点/输入栏/修饰键/并发输入拦截（仅需按键发送权限），UI 常显版本号，手表屏幕改为无闪烁局部刷新。",
+                        "v0.2.2 status: Focus/input/modifier/concurrent blocks removed (PostEvent permission only), app version always shown, watch LCD uses flicker-free partial updates.",
+                        ja: "v0.2.2 状況：フォーカス・入力欄・修飾キー・同時入力による送信ブロックを解除（PostEvent 権限のみ確認）。アプリに版番号を常時表示し、時計画面を部分描画に変更しました。"
                     )
                 )
             }

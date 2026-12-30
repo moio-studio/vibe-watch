@@ -11,6 +11,15 @@ final class AppModel: ObservableObject {
     static let autoStartKey = "autoStartListening"
     static let pinnedWatchKey = "trustedWatchUUID"
 
+    static var appVersion: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return (short?.isEmpty == false) ? "v\(short!)" : "vdev"
+    }
+
+    static var appBuild: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "-"
+    }
+
     @Published private(set) var running = false
     @Published private(set) var trusted = false
     @Published private(set) var postEventAllowed = false
@@ -82,7 +91,7 @@ final class AppModel: ObservableObject {
     var lastEventText: String { event.text(in: language) }
     var connected: Bool { watchState == .connected }
     var anyEnabled: Bool { TapAction.allCases.contains(where: bindings.enabled) }
-    var permitted: Bool { Focus.permissionSatisfied(axTrusted: trusted, postEventAllowed: postEventAllowed) }
+    var permitted: Bool { postEventAllowed }
 
     private var active: Bool {
         running && !preview && !shuttingDown && !sleeping && !recording && permitted
@@ -293,8 +302,18 @@ final class AppModel: ObservableObject {
 
     func handleWatchGesture(_ action: TapAction) {
         let now = uptimeMS()
-        guard active, !inMenu else {
-            didDetect(action, sent: false, outcome: .skipped(.noFocus))
+        let isActive = active
+        let isRunning = running
+        let isRecording = recording
+        let isPermitted = permitted
+        let isTrusted = trusted
+        let isPostAllowed = postEventAllowed
+        watchLog.notice(
+            "Gesture received: \(action.rawValue, privacy: .public) active=\(isActive, privacy: .public) running=\(isRunning, privacy: .public) recording=\(isRecording, privacy: .public) permitted=\(isPermitted, privacy: .public) ax=\(isTrusted, privacy: .public) postEvent=\(isPostAllowed, privacy: .public)"
+        )
+        guard active else {
+            let reason: FocusBlockReason = !permitted ? .accessDenied : .noFocus
+            didDetect(action, sent: false, outcome: .skipped(reason))
             ble.sendFlash(action, sent: false)
             return
         }

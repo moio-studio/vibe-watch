@@ -5,17 +5,19 @@ import WatchCore
 
 extension MenuApp {
     static func check() {
-        // 1. Focus & modifier permission logic
-        precondition(!Focus.modifiersPermit(.maskCommand, standaloneFn: false) { _ in 1.0 })
-        precondition(Focus.modifiersPermit([], standaloneFn: false) { _ in 1.0 })
-        precondition(Focus.modifiersPermit(.maskCommand, standaloneFn: true) { _ in 0.5 })
-        precondition(!Focus.modifiersPermit(.maskCommand, standaloneFn: true) { _ in 0.1 })
-        precondition(!Focus.modifiersPermit(.maskSecondaryFn, standaloneFn: true) { _ in 1.0 })
+        // 1. Unrestricted send gate: only PostEvent permission blocks sending
+        precondition(Focus.sendBlockReason(postEventAllowed: true) == .none)
+        precondition(Focus.sendBlockReason(postEventAllowed: false) == .accessDenied)
 
-        // 2. Quiet window check
-        precondition(Focus.quiet(since: 100, now: 120) { _ in 0.5 })
-        precondition(!Focus.quiet(since: 100, now: 120) { _ in 0.01 })
-        precondition(!Focus.quiet(since: 100, now: 300) { _ in 1.0 })
+        // 2. Event source isolation: isolate chords always, isolate Fn when modifiers are latched
+        precondition(Focus.shouldIsolate(shortcut: Shortcut(36), combinedFlags: []))
+        precondition(Focus.shouldIsolate(shortcut: Shortcut(6, .maskCommand), combinedFlags: []))
+        precondition(!Focus.shouldIsolate(shortcut: .fnDouble, combinedFlags: []))
+        precondition(Focus.shouldIsolate(shortcut: .fnDouble, combinedFlags: .maskCommand))
+        precondition(Focus.shouldIsolate(shortcut: .fnSingle, combinedFlags: .maskShift))
+
+        // 2b. Dynamic version badge string
+        precondition(AppModel.appVersion.hasPrefix("v") && AppModel.appVersion.count >= 2)
 
         // 3. Preview isolation & 4-gesture mapping
         let model = AppModel(preview: true)

@@ -67,9 +67,18 @@ struct SettingsView: View {
             )
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "Vibe Watch")
-                        .font(.system(size: 26, weight: .semibold))
-                        .frame(height: 30)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: "Vibe Watch")
+                            .font(.system(size: 26, weight: .semibold))
+                            .frame(height: 30)
+                        Text(verbatim: AppModel.appVersion)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Studio.silver.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.08), in: .capsule)
+                            .accessibilityIdentifier("app.version")
+                    }
                     let info = model.summary
                     Button {
                         showingDetails = true

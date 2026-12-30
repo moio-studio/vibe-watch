@@ -128,26 +128,21 @@ enum FocusBlockReason: Equatable {
 
 struct Focus {
     let pid: pid_t
-    private let inputStamp: [UInt32]
-    private static let interactions: [CGEventType] = [
-        .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .keyUp, .flagsChanged,
-        .scrollWheel,
-    ]
 
-    private static func activity() -> [UInt32] {
-        interactions.map {
-            CGEventSource.counterForEventType(.combinedSessionState, eventType: $0)
-        }
-    }
-
-    static func quiet(since arrival: Int, now: Int, age: (CGEventType) -> TimeInterval) -> Bool {
-        guard arrival >= 0, arrival <= now + 1, now - arrival < 170 else { return false }
-        let elapsed = Double(max(0, now - arrival) + 1) / 1000
-        return interactions.allSatisfy { age($0) > elapsed }
-    }
-
+    /// Only key-sending permission (CGPreflightPostEventAccess) is required to deliver keys.
+    /// We intentionally do NOT block on frontmost app, text field role, secure input,
+    /// latched modifiers, or concurrent input so every configured key works anywhere.
     static func permissionSatisfied(axTrusted: Bool, postEventAllowed: Bool) -> Bool {
         axTrusted && postEventAllowed
+    }
+
+    static func sendBlockReason(postEventAllowed: Bool) -> FocusBlockReason {
+        postEventAllowed ? .none : .accessDenied
+    }
+
+    static func shouldIsolate(shortcut: Shortcut, combinedFlags: CGEventFlags) -> Bool {
+        if !shortcut.isFn { return true }
+        return !combinedFlags.intersection(Shortcut.mask).isEmpty
     }
 
     static var axTrusted: Bool {
@@ -165,10 +160,8 @@ struct Focus {
         CGPreflightPostEventAccess()
     }
 
-    /// Require BOTH Accessibility trust and CGEvent posting access so the app never
-    /// reports "Mac OK" while macOS silently drops synthetic keystrokes.
     static var allowed: Bool {
-        permissionSatisfied(axTrusted: axTrusted, postEventAllowed: postEventAllowed)
+        postEventAllowed
     }
 
     static func request() {
@@ -188,73 +181,30 @@ struct Focus {
         }
     }
 
-    static func modifiersPermit(
-        _ flags: CGEventFlags, standaloneFn: Bool,
-        hardware: CGEventFlags = [],
-        age: (CGEventType) -> TimeInterval
-    ) -> Bool {
-        if !standaloneFn {
-            return flags.intersection(Shortcut.mask.union(.maskSecondaryFn)).isEmpty
-        }
-        let all = flags.union(hardware)
-        guard !all.contains(.maskSecondaryFn), all.rawValue & 0x207f == 0 else { return false }
-        if all.intersection(Shortcut.mask).isEmpty { return true }
-        guard !flags.intersection(Shortcut.mask).isEmpty else { return false }
-        return [CGEventType.keyDown, .keyUp, .flagsChanged].allSatisfy { age($0) > 0.25 }
-    }
-
     static func current(since arrival: Int? = nil, forFn: Bool = false) -> Focus? {
         locate(since: arrival, forFn: forFn).focus
     }
 
-    /// Unified safety rule for all configured shortcuts (no per-key AX element blocking):
-    /// require Accessibility, non-secure input, non-self frontmost app, no held physical
-    /// modifiers, and no concurrent user input.
+    /// Unrestricted dispatch: allows sending to any app/window/screen once PostEvent is granted.
     static func locate(since arrival: Int? = nil, forFn: Bool = false)
         -> (focus: Focus?, reason: FocusBlockReason)
     {
-        guard allowed else {
+        let ax = axTrusted
+        let post = postEventAllowed
+        let block = sendBlockReason(postEventAllowed: post)
+        guard block == .none else {
             watchLog.notice(
-                "Shortcut blocked: access denied (ax=\(axTrusted, privacy: .public), postEvent=\(postEventAllowed, privacy: .public))"
+                "Shortcut blocked: access denied (ax=\(ax, privacy: .public), postEvent=\(post, privacy: .public))"
             )
-            return (nil, .accessDenied)
+            return (nil, block)
         }
-        guard !IsSecureEventInputEnabled() else {
-            watchLog.notice("Shortcut blocked: secure input enabled")
-            return (nil, .secureInput)
-        }
-        guard let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated else {
-            watchLog.notice("Shortcut blocked: no frontmost app")
-            return (nil, .noFocus)
-        }
-        guard app.processIdentifier != getpid() else {
-            watchLog.notice("Shortcut blocked: Vibe Watch is focused")
-            return (nil, .selfFocused)
-        }
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let combined = CGEventSource.flagsState(.combinedSessionState)
-        let hardware = CGEventSource.flagsState(.hidSystemState)
-        let permitted = modifiersPermit(
-            combined, standaloneFn: forFn && CGPreflightPostEventAccess(),
-            hardware: hardware,
-            age: { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) })
-        guard permitted else {
-            watchLog.notice(
-                "Shortcut blocked: modifier held (combined=0x\(String(combined.rawValue, radix: 16), privacy: .public), hid=0x\(String(hardware.rawValue, radix: 16), privacy: .public), forFn=\(forFn, privacy: .public), postEvent=\(postEventAllowed, privacy: .public))"
-            )
-            return (nil, .modifierHeld)
-        }
-        let stamp = activity()
-        if let arrival,
-            !quiet(
-                since: arrival, now: uptimeMS(),
-                age: {
-                    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
-                })
-        {
-            watchLog.notice("Shortcut blocked: concurrent input")
-            return (nil, .concurrentInput)
-        }
-        return (Focus(pid: app.processIdentifier, inputStamp: stamp), .none)
+        let secure = IsSecureEventInputEnabled()
+        watchLog.notice(
+            "Shortcut allowed (pid=\(pid, privacy: .public), forFn=\(forFn, privacy: .public), ax=\(ax, privacy: .public), postEvent=\(post, privacy: .public), secure=\(secure, privacy: .public), flags=0x\(String(combined.rawValue, radix: 16), privacy: .public))"
+        )
+        return (Focus(pid: pid), .none)
     }
 
     static func events(for shortcut: Shortcut, isolate: Bool = false) -> [CGEvent] {
@@ -307,42 +257,26 @@ struct Focus {
     }
 
     func sendWithReason(_ shortcut: Shortcut) -> FocusBlockReason {
-        let isFn = shortcut.isFn
-        let recheck = Self.locate(forFn: isFn)
-        guard let end = recheck.focus else {
+        let post = Self.postEventAllowed
+        guard Self.sendBlockReason(postEventAllowed: post) == .none else {
             watchLog.notice(
-                "Send aborted during recheck: \(String(describing: recheck.reason), privacy: .public)"
+                "Send blocked: access denied (ax=\(Self.axTrusted, privacy: .public), postEvent=\(post, privacy: .public))"
             )
-            return recheck.reason
-        }
-        guard pid == end.pid, inputStamp == end.inputStamp else {
-            watchLog.notice("Send aborted: focus or input changed before emit")
-            return .concurrentInput
-        }
-        guard Self.postEventAllowed else {
-            watchLog.notice("Send aborted: CGPreflightPostEventAccess is false")
             return .accessDenied
         }
-        let isolate =
-            isFn
-            && !CGEventSource.flagsState(.combinedSessionState).intersection(Shortcut.mask).isEmpty
+        let combined = CGEventSource.flagsState(.combinedSessionState)
+        let isolate = Self.shouldIsolate(shortcut: shortcut, combinedFlags: combined)
         let sequence = Self.events(for: shortcut, isolate: isolate)
-        if isolate { watchLog.notice("Isolated standalone Fn") }
+        if shortcut.isFn && isolate {
+            watchLog.notice(
+                "Isolated standalone Fn (flags=0x\(String(combined.rawValue, radix: 16), privacy: .public))"
+            )
+        }
         guard !sequence.isEmpty else {
-            watchLog.notice("Send aborted: failed to build CGEvent sequence")
+            watchLog.notice(
+                "Send aborted: failed to build CGEvent sequence (key=\(shortcut.key, privacy: .public) mods=\(shortcut.modifiers, privacy: .public))"
+            )
             return .noFocus
-        }
-        guard Self.activity() == inputStamp else {
-            watchLog.notice("Send aborted: concurrent input after event build")
-            return .concurrentInput
-        }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            watchLog.notice("Send aborted: frontmost app changed")
-            return .noFocus
-        }
-        guard !IsSecureEventInputEnabled() else {
-            watchLog.notice("Send aborted: secure input enabled")
-            return .secureInput
         }
         Self.post(sequence, for: shortcut, emit: { $0.post(tap: .cghidEventTap) }) { delay, step in
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
@@ -361,9 +295,9 @@ struct Focus {
                 }
             }
         }
-        if !isFn {
+        if !shortcut.isFn {
             watchLog.notice(
-                "Chord posted: key=\(shortcut.key, privacy: .public) mods=\(shortcut.modifiers, privacy: .public) strokes=\(sequence.count, privacy: .public)"
+                "Chord posted: key=\(shortcut.key, privacy: .public) mods=\(shortcut.modifiers, privacy: .public) strokes=\(sequence.count, privacy: .public) isolate=\(isolate, privacy: .public)"
             )
         }
         return .none
