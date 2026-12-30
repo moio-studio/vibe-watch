@@ -6,7 +6,7 @@ Vibe Watch turns a **Waveshare ESP32-C6-Touch-AMOLED-1.8** into a wireless Bluet
 
 ![Vibe Watch Settings (English)](docs/images/settings-en.png)
 
-> **v0.0.1 status:** The macOS app (`Vibe Watch.app`) builds cleanly, passes unit and `--self-test` checks, and includes an interactive `--preview` mode. The ESP32-C6 firmware compiles cleanly with `arduino-cli`. End-to-end verification on physical ESP32-C6 hardware is still pending for this prerelease.
+> **Hardware verification status:** The macOS app (`Vibe Watch.app`) builds cleanly, passes unit and `--self-test` checks, and includes an interactive `--preview` mode. On a physical **Waveshare ESP32-C6-Touch-AMOLED-1.8 V2** (CO5300 + CST820), firmware compile, flash after full erase, V2 auto-detection, display initialization, and BLE advertising start have been confirmed via serial log. **App connection, key sending from watch buttons, and on-screen/touch visuals are still unverified.**
 
 ## Features
 
@@ -50,11 +50,19 @@ Board: **Waveshare ESP32-C6-Touch-AMOLED-1.8** (368 × 448 QSPI AMOLED). The fir
 
 ## Firmware Build & Flash
 
-Prerequisites:
-- `arduino-cli` with core `esp32:esp32`
-- Libraries: `GFX Library for Arduino` (`Arduino_GFX`) and `NimBLE-Arduino`
+Tested toolchain versions:
+- `arduino-cli` with core **`esp32:esp32` 4.0.0**
+- Libraries: **`GFX Library for Arduino` 1.7.0** and **`NimBLE-Arduino` 2.6.1**
+
+> Run `arduino-cli lib update-index` first. An outdated library index can resolve older versions (such as GFX 1.3.7 and NimBLE 1.4.1) that fail to compile.
 
 ```bash
+# Refresh index and install exact verified versions
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@4.0.0
+arduino-cli lib update-index
+arduino-cli lib install "GFX Library for Arduino@1.7.0" "NimBLE-Arduino@2.6.1"
+
 # Compile only
 ./firmware/build.sh compile
 
@@ -67,6 +75,24 @@ Underlying FQBN:
 ```text
 esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB
 ```
+
+### Switching from another firmware
+
+When flashing Vibe Watch over a board that previously ran different firmware:
+
+1. **Back up the current flash** (adjust the serial port as needed):
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 read-flash 0x0 0x1000000 backup-16mb.bin
+   ```
+2. **Erase the entire flash**:
+   ```bash
+   esptool --chip esp32c6 --port /dev/cu.usbmodem1101 erase-flash
+   ```
+3. **Upload Vibe Watch**:
+   ```bash
+   PORT=/dev/cu.usbmodem1101 ./firmware/build.sh upload
+   ```
+4. **Remove stale Bluetooth pairing on macOS**: Open **System Settings → Bluetooth**, find the previous device entry (if listed), and choose **Forget This Device**. Note that Vibe Watch does **not** pair through macOS Bluetooth Settings — start listening inside the Vibe Watch app instead.
 
 ## macOS App Installation
 
